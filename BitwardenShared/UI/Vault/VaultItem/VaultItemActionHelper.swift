@@ -9,7 +9,7 @@ protocol VaultItemActionHelper { // sourcery: AutoMockable
     ///
     /// - Parameters:
     ///   - cipher: The cipher to archive.
-    ///   - handleNavigateToPremiumUpgrade: A closure called to navigate to the premium upgrade flow.
+    ///   - handleNavigateToPremiumUpgrade: A closure called to navigate to the Premium upgrade flow.
     ///   - completionHandler: The closure to execute when completing the archive process.
     func archive(
         cipher: CipherView,
@@ -32,7 +32,8 @@ protocol VaultItemActionHelper { // sourcery: AutoMockable
 class DefaultVaultItemActionHelper: VaultItemActionHelper {
     // MARK: Types
 
-    typealias Services = HasErrorReporter
+    typealias Services = HasBillingRepository
+        & HasErrorReporter
         & HasVaultRepository
 
     // MARK: Private Properties
@@ -67,10 +68,14 @@ class DefaultVaultItemActionHelper: VaultItemActionHelper {
         completionHandler: @escaping () -> Void,
     ) async {
         guard await services.vaultRepository.doesActiveAccountHavePremium() else {
+            let isInAppUpgradeAvailable = await services.billingRepository.isInAppUpgradeAvailable()
             await coordinator.showAlert(
-                Alert.archiveUnavailable(action: {
-                    await handleNavigateToPremiumUpgrade()
-                }),
+                Alert.archiveUnavailable(
+                    isInAppUpgradeAvailable: isInAppUpgradeAvailable,
+                    action: {
+                        await handleNavigateToPremiumUpgrade()
+                    },
+                ),
             )
             return
         }

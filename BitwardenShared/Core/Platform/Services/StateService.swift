@@ -10,7 +10,7 @@ import Foundation
 
 /// A protocol for a `StateService` which manages the state of the accounts in the app.
 ///
-protocol StateService: AnyObject, BillingStateService {
+protocol StateService: AnyObject, DebugStateService {
     /// The language option currently selected for the app.
     var appLanguage: LanguageOption { get set }
 
@@ -23,9 +23,12 @@ protocol StateService: AnyObject, BillingStateService {
     ///
     func addAccount(_ account: Account) async
 
-    /// Clears the pins stored on device and in memory.
+    /// Clears the pins stored on device and in memory for a user.
     ///
-    func clearPins() async throws
+    /// - Parameter userId: The user ID of the user whose pins should be cleared. Defaults to the
+    ///     active user if `nil`.
+    ///
+    func clearPins(userId: String?) async throws
 
     /// Deletes the current active account.
     ///
@@ -37,12 +40,6 @@ protocol StateService: AnyObject, BillingStateService {
     /// - Returns: Whether the active was switched in the extension.
     ///
     func didAccountSwitchInExtension() async throws -> Bool
-
-    /// Returns whether the active user account has access to premium features.
-    ///
-    /// - Returns: Whether the active account has access to premium features.
-    ///
-    func doesActiveAccountHavePremium() async -> Bool
 
     /// Gets the access token's expiration date for an account.
     ///
@@ -58,12 +55,12 @@ protocol StateService: AnyObject, BillingStateService {
     ///
     func getAccount(userId: String?) async throws -> Account
 
-    /// Gets the account encryptions keys for an account.
+    /// Gets the cryptographic state for an account.
     ///
     /// - Parameter userId: The user ID of the account. Defaults to the active account if `nil`.
-    /// - Returns: The account encryption keys.
+    /// - Returns: The account's cryptographic state.
     ///
-    func getAccountEncryptionKeys(userId: String?) async throws -> AccountEncryptionKeys
+    func getAccountCryptographicState(userId: String?) async throws -> WrappedAccountCryptographicState
 
     /// Gets whether the user has unlocked their account in the current session interactively.
     /// - Parameter userId: The user ID of the account. Defaults to the active account if `nil`.
@@ -160,6 +157,14 @@ protocol StateService: AnyObject, BillingStateService {
     ///
     func getClearClipboardValue(userId: String?) async throws -> ClearClipboardValue
 
+    /// Gets the IDs of the collapsed vault list sections for the user ID.
+    ///
+    /// - Parameter userId: The user ID associated with the collapsed vault list section IDs. Defaults
+    ///   to the active account if `nil`.
+    /// - Returns: The IDs of the vault list sections that are currently collapsed.
+    ///
+    func getCollapsedVaultListSectionIds(userId: String?) async throws -> [String]
+
     /// Gets the connect to watch value for an account.
     ///
     /// - Parameter userId: The user ID associated with the connect to watch value. Defaults to the active
@@ -189,13 +194,6 @@ protocol StateService: AnyObject, BillingStateService {
     ///
     func getEncryptedPin(userId: String?) async throws -> String?
 
-    /// Gets the environment URLs for a user ID.
-    ///
-    /// - Parameter userId: The user ID associated with the environment URLs.
-    /// - Returns: The user's environment URLs.
-    ///
-    func getEnvironmentURLs(userId: String?) async throws -> EnvironmentURLData?
-
     /// Gets the events stored to disk to be uploaded in the future.
     ///
     /// - Parameters:
@@ -203,6 +201,13 @@ protocol StateService: AnyObject, BillingStateService {
     /// - Returns: The events for the user
     ///
     func getEvents(userId: String?) async throws -> [EventData]
+
+    /// Gets whether the Fill Assist feature is enabled for the specified user.
+    ///
+    /// - Parameter userId: The user ID, or `nil` for the active account.
+    /// - Returns: Whether Fill Assist is enabled.
+    ///
+    func getFillAssistEnabled(userId: String?) async throws -> Bool
 
     /// Gets the data for the flight recorder.
     ///
@@ -276,6 +281,15 @@ protocol StateService: AnyObject, BillingStateService {
     ///
     func getNotificationsLastRegistrationDate(userId: String?) async throws -> Date?
 
+    /// Gets the organization user notification banner dismissal record for a user ID.
+    ///
+    /// - Parameter userId: The user ID of the account. Defaults to the active account if `nil`.
+    /// - Returns: The organization user notification banner dismissal record, or `nil` if not dismissed.
+    ///
+    func getOrganizationUserNotificationBannerDismissal(
+        userId: String?,
+    ) async throws -> OrganizationUserNotificationBannerDismissal?
+
     /// Gets the password generation options for a user ID.
     ///
     /// - Parameter userId: The user ID associated with the password generation options.
@@ -283,23 +297,22 @@ protocol StateService: AnyObject, BillingStateService {
     ///
     func getPasswordGenerationOptions(userId: String?) async throws -> PasswordGenerationOptions?
 
+    /// Gets the user's account setup onboarding state on this device. This is set to `true` when the user
+    /// logs in or creates an account on this device and no value is stored yet, and to `false` once the
+    /// account setup onboarding has been evaluated. It isn't cleared on logout, so onboarding is only shown
+    /// once per account per device.
+    ///
+    /// - Parameter userId: The user ID associated with the pending account setup onboarding.
+    /// - Returns: `true` if account setup onboarding is pending for the user, `false` if it has already been
+    ///     evaluated, or `nil` if the user hasn't logged in on this device since this value was introduced.
+    ///     This includes existing users who were already logged in before updating; they're marked as
+    ///     pending on their next login.
+    ///
+    func getPendingAccountSetupOnboarding(userId: String?) async throws -> Bool?
+
     /// Gets the pending actions from `AppIntent`s.
     /// - Returns: The pending actions to execute.
     func getPendingAppIntentActions() async -> [PendingAppIntentAction]?
-
-    /// Gets the environment URLs used by the app prior to the user authenticating.
-    ///
-    /// - Returns: The environment URLs used prior to user authentication.
-    ///
-    func getPreAuthEnvironmentURLs() async -> EnvironmentURLData?
-
-    /// Gets whether the premium upgrade banner has been dismissed.
-    ///
-    /// - Parameter userId: The user ID associated with the premium upgrade banner dismissed value.
-    ///   Defaults to the active account if `nil`.
-    /// - Returns: Whether the premium upgrade banner has been dismissed.
-    ///
-    func getPremiumUpgradeBannerDismissed(userId: String?) async throws -> Bool
 
     /// Gets the environment URLs for a given email during account creation.
     ///
@@ -387,6 +400,13 @@ protocol StateService: AnyObject, BillingStateService {
     ///
     func getUsesKeyConnector(userId: String?) async throws -> Bool
 
+    /// Gets the V2 upgrade token for an account.
+    ///
+    /// - Parameter userId: The user ID of the account.
+    /// - Returns: The V2 upgrade token, if one is available.
+    ///
+    func getV2UpgradeToken(userId: String) async -> V2UpgradeToken?
+
     /// Whether the user is authenticated.
     ///
     /// - Parameter userId: The user ID to check if they are authenticated.
@@ -441,13 +461,16 @@ protocol StateService: AnyObject, BillingStateService {
     ///
     func setAccessTokenExpirationDate(_ expirationDate: Date?, userId: String) async
 
-    /// Sets the account encryption keys for an account.
+    /// Sets the cryptographic state for an account.
     ///
     /// - Parameters:
-    ///   - encryptionKeys: The account encryption keys.
+    ///   - cryptographicState: The account's cryptographic state.
     ///   - userId: The user ID of the account. Defaults to the active account if `nil`.
     ///
-    func setAccountEncryptionKeys(_ encryptionKeys: AccountEncryptionKeys, userId: String?) async throws
+    func setAccountCryptographicState(
+        _ cryptographicState: WrappedAccountCryptographicState,
+        userId: String?,
+    ) async throws
 
     /// Sets whether the user has unlocked their account in the current session  interactively.
     /// - Parameters:
@@ -538,15 +561,6 @@ protocol StateService: AnyObject, BillingStateService {
     ///
     func setArchiveOnboardingShown(_ shown: Bool) async
 
-    /// Sets whether the premium upgrade banner has been dismissed.
-    ///
-    /// - Parameters:
-    ///   - dismissed: Whether the premium upgrade banner has been dismissed.
-    ///   - userId: The user ID associated with the premium upgrade banner dismissed value.
-    ///     Defaults to the active account if `nil`.
-    ///
-    func setPremiumUpgradeBannerDismissed(_ dismissed: Bool, userId: String?) async throws
-
     /// Sets the clear clipboard value for an account.
     ///
     /// - Parameters:
@@ -554,6 +568,15 @@ protocol StateService: AnyObject, BillingStateService {
     ///   - userId: The user ID of the account. Defaults to the active account if `nil`.
     ///
     func setClearClipboardValue(_ clearClipboardValue: ClearClipboardValue?, userId: String?) async throws
+
+    /// Sets the IDs of the collapsed vault list sections for the user ID.
+    ///
+    /// - Parameters:
+    ///   - ids: The IDs of the vault list sections that are currently collapsed.
+    ///   - userId: The user ID associated with the collapsed vault list section IDs. Defaults to the
+    ///     active account if `nil`.
+    ///
+    func setCollapsedVaultListSectionIds(_ ids: [String], userId: String?) async throws
 
     /// Sets the connect to watch value for an account.
     ///
@@ -586,6 +609,14 @@ protocol StateService: AnyObject, BillingStateService {
     ///   - userId: The user ID of the account. Defaults to the active account if `nil`.
     ///
     func setEvents(_ events: [EventData], userId: String?) async throws
+
+    /// Sets whether the Fill Assist feature is enabled for the specified user.
+    ///
+    /// - Parameters:
+    ///   - fillAssistEnabled: Whether Fill Assist is enabled.
+    ///   - userId: The user ID of the account. Defaults to the active account if `nil`.
+    ///
+    func setFillAssistEnabled(_ fillAssistEnabled: Bool, userId: String?) async throws
 
     /// Sets the force password reset reason for an account.
     ///
@@ -670,6 +701,17 @@ protocol StateService: AnyObject, BillingStateService {
     ///
     func setNotificationsLastRegistrationDate(_ date: Date?, userId: String?) async throws
 
+    /// Sets the organization user notification banner dismissal record for a user ID.
+    ///
+    /// - Parameters:
+    ///   - dismissal: The dismissal record to store, or `nil` to clear it.
+    ///   - userId: The user ID of the account. Defaults to the active account if `nil`.
+    ///
+    func setOrganizationUserNotificationBannerDismissal(
+        _ dismissal: OrganizationUserNotificationBannerDismissal?,
+        userId: String?,
+    ) async throws
+
     /// Sets the password generation options for a user ID.
     ///
     /// - Parameters:
@@ -677,6 +719,18 @@ protocol StateService: AnyObject, BillingStateService {
     ///   - userId: The user ID associated with the password generation options.
     ///
     func setPasswordGenerationOptions(_ options: PasswordGenerationOptions?, userId: String?) async throws
+
+    /// Sets the user's account setup onboarding state on this device. This is set to `true` when the user
+    /// logs in or creates an account on this device and no value is stored yet, and to `false` once the
+    /// account setup onboarding has been evaluated. It isn't cleared on logout, so onboarding is only shown
+    /// once per account per device.
+    ///
+    /// - Parameters:
+    ///   - isPending: `true` if account setup onboarding is pending for the user, `false` if it has already
+    ///     been evaluated, or `nil` to remove the value.
+    ///   - userId: The user ID associated with the pending account setup onboarding.
+    ///
+    func setPendingAccountSetupOnboarding(_ isPending: Bool?, userId: String?) async throws
 
     /// Sets the pending actions from `AppIntent`s.
     /// - Parameter actions: Actions pending to be executed.
@@ -698,12 +752,6 @@ protocol StateService: AnyObject, BillingStateService {
     /// - Parameter pin: The user's pin.
     ///
     func setPinProtectedUserKeyToMemory(_ pin: String) async throws
-
-    /// Sets the environment URLs used prior to user authentication.
-    ///
-    /// - Parameter urls: The environment URLs used prior to user authentication.
-    ///
-    func setPreAuthEnvironmentURLs(_ urls: EnvironmentURLData) async
 
     /// Sets the environment URLs for a given email during account creation.
     /// - Parameters:
@@ -789,6 +837,14 @@ protocol StateService: AnyObject, BillingStateService {
     ///
     func setUsesKeyConnector(_ usesKeyConnector: Bool, userId: String?) async throws
 
+    /// Sets the V2 upgrade token for an account.
+    ///
+    /// - Parameters:
+    ///   - token: The V2 upgrade token, or `nil` to clear it.
+    ///   - userId: The user ID of the account.
+    ///
+    func setV2UpgradeToken(_ token: V2UpgradeToken?, userId: String) async
+
     /// Updates the profile information for a user.
     ///
     /// - Parameters:
@@ -859,6 +915,12 @@ extension StateService {
         await setPendingAppIntentActions(actions: actions)
     }
 
+    /// Clears the pins stored on device and in memory for the active user.
+    ///
+    func clearPins() async throws {
+        try await clearPins(userId: nil)
+    }
+
     /// Gets the access token's expiration date for the active account.
     ///
     /// - Returns: The user's access token expiration date.
@@ -867,12 +929,12 @@ extension StateService {
         try await getAccessTokenExpirationDate(userId: getActiveAccountId())
     }
 
-    /// Gets the account encryptions keys for the active account.
+    /// Gets the cryptographic state for the active account.
     ///
-    /// - Returns: The account encryption keys.
+    /// - Returns: The active account's cryptographic state.
     ///
-    func getAccountEncryptionKeys() async throws -> AccountEncryptionKeys {
-        try await getAccountEncryptionKeys(userId: nil)
+    func getAccountCryptographicState() async throws -> WrappedAccountCryptographicState {
+        try await getAccountCryptographicState(userId: nil)
     }
 
     /// Gets whether the user has unlocked their account in the current session  interactively.
@@ -913,6 +975,15 @@ extension StateService {
     ///
     func getAccountSetupVaultUnlock() async throws -> AccountSetupProgress? {
         try await getAccountSetupVaultUnlock(userId: getActiveAccountId())
+    }
+
+    /// Gets the creation date of the active account.
+    ///
+    /// - Returns: The creation date of the active account, or `nil` if there is no active account
+    ///     or its creation date is unknown.
+    ///
+    func getActiveAccountCreationDate() async -> Date? {
+        try? await getActiveAccount().profile.creationDate
     }
 
     /// Gets the active account id.
@@ -965,6 +1036,14 @@ extension StateService {
         try await getClearClipboardValue(userId: nil)
     }
 
+    /// Gets the IDs of the collapsed vault list sections for the active account.
+    ///
+    /// - Returns: The IDs of the vault list sections that are currently collapsed.
+    ///
+    func getCollapsedVaultListSectionIds() async throws -> [String] {
+        try await getCollapsedVaultListSectionIds(userId: nil)
+    }
+
     /// Gets the connect to watch value for the active account.
     ///
     /// - Returns: Whether to connect to the watch app.
@@ -997,12 +1076,12 @@ extension StateService {
         try await getEncryptedPin(userId: nil)
     }
 
-    /// Gets the environment URLs for the active account.
+    /// Gets whether Fill Assist is enabled for the active account.
     ///
-    /// - Returns: The environment URLs for the active account.
+    /// - Returns: Whether Fill Assist is enabled.
     ///
-    func getEnvironmentURLs() async throws -> EnvironmentURLData? {
-        try await getEnvironmentURLs(userId: nil)
+    func getFillAssistEnabled() async throws -> Bool {
+        try await getFillAssistEnabled(userId: nil)
     }
 
     /// Gets whether a sync has been done successfully after login for the current user.
@@ -1039,20 +1118,20 @@ extension StateService {
         try await getNotificationsLastRegistrationDate(userId: nil)
     }
 
+    /// Gets the organization user notification banner dismissal record for the active account.
+    ///
+    /// - Returns: The organization user notification banner dismissal record, or `nil` if not dismissed.
+    ///
+    func getOrganizationUserNotificationBannerDismissal() async throws -> OrganizationUserNotificationBannerDismissal? {
+        try await getOrganizationUserNotificationBannerDismissal(userId: nil)
+    }
+
     /// Gets the password generation options for the active account.
     ///
     /// - Returns: The password generation options for the user ID.
     ///
     func getPasswordGenerationOptions() async throws -> PasswordGenerationOptions? {
         try await getPasswordGenerationOptions(userId: nil)
-    }
-
-    /// Gets whether the premium upgrade banner has been dismissed for the active account.
-    ///
-    /// - Returns: Whether the premium upgrade banner has been dismissed.
-    ///
-    func getPremiumUpgradeBannerDismissed() async throws -> Bool {
-        try await getPremiumUpgradeBannerDismissed(userId: nil)
     }
 
     /// Gets whether Siri & Shortcuts access is enabled for the active account.
@@ -1150,12 +1229,12 @@ extension StateService {
         try await setAccessTokenExpirationDate(expirationDate, userId: getActiveAccountId())
     }
 
-    /// Sets the account encryption keys for the active account.
+    /// Sets the cryptographic state for the active account.
     ///
-    /// - Parameter encryptionKeys: The account encryption keys.
+    /// - Parameter cryptographicState: The account's cryptographic state.
     ///
-    func setAccountEncryptionKeys(_ encryptionKeys: AccountEncryptionKeys) async throws {
-        try await setAccountEncryptionKeys(encryptionKeys, userId: nil)
+    func setAccountCryptographicState(_ cryptographicState: WrappedAccountCryptographicState) async throws {
+        try await setAccountCryptographicState(cryptographicState, userId: nil)
     }
 
     /// Sets whether the user has unlocked their account in the current session  interactively.
@@ -1229,6 +1308,14 @@ extension StateService {
         try await setClearClipboardValue(clearClipboardValue, userId: nil)
     }
 
+    /// Sets the IDs of the collapsed vault list sections for the active account.
+    ///
+    /// - Parameter ids: The IDs of the vault list sections that are currently collapsed.
+    ///
+    func setCollapsedVaultListSectionIds(_ ids: [String]) async throws {
+        try await setCollapsedVaultListSectionIds(ids, userId: nil)
+    }
+
     /// Sets the connect to watch value for the active account.
     ///
     /// - Parameter connectToWatch: Whether to connect to the watch app.
@@ -1251,6 +1338,14 @@ extension StateService {
     ///
     func setDisableAutoTotpCopy(_ disableAutoTotpCopy: Bool) async throws {
         try await setDisableAutoTotpCopy(disableAutoTotpCopy, userId: nil)
+    }
+
+    /// Sets whether Fill Assist is enabled for the active account.
+    ///
+    /// - Parameter fillAssistEnabled: Whether Fill Assist is enabled.
+    ///
+    func setFillAssistEnabled(_ fillAssistEnabled: Bool) async throws {
+        try await setFillAssistEnabled(fillAssistEnabled, userId: nil)
     }
 
     /// Sets the force password reset reason for the active account.
@@ -1295,20 +1390,22 @@ extension StateService {
         try await setNotificationsLastRegistrationDate(date, userId: nil)
     }
 
+    /// Sets the organization user notification banner dismissal record for the active account.
+    ///
+    /// - Parameter dismissal: The dismissal record to store, or `nil` to clear it.
+    ///
+    func setOrganizationUserNotificationBannerDismissal(
+        _ dismissal: OrganizationUserNotificationBannerDismissal?,
+    ) async throws {
+        try await setOrganizationUserNotificationBannerDismissal(dismissal, userId: nil)
+    }
+
     /// Sets the password generation options for the active account.
     ///
     /// - Parameter options: The user's password generation options.
     ///
     func setPasswordGenerationOptions(_ options: PasswordGenerationOptions?) async throws {
         try await setPasswordGenerationOptions(options, userId: nil)
-    }
-
-    /// Sets whether the premium upgrade banner has been dismissed for the active account.
-    ///
-    /// - Parameter dismissed: Whether the premium upgrade banner has been dismissed.
-    ///
-    func setPremiumUpgradeBannerDismissed(_ dismissed: Bool) async throws {
-        try await setPremiumUpgradeBannerDismissed(dismissed, userId: nil)
     }
 
     /// Sets the app rehydration state for the active account.
@@ -1358,14 +1455,6 @@ extension StateService {
     func setUsesKeyConnector(_ usesKeyConnector: Bool) async throws {
         try await setUsesKeyConnector(usesKeyConnector, userId: nil)
     }
-
-    /// Whether the user should do the archive onboarding.
-    /// - Returns: `true` if they should, `false` otherwise.
-    func shouldDoArchiveOnboarding() async -> Bool {
-        let hasPremium = await doesActiveAccountHavePremium()
-        let archiveOnboardingShown = await getArchiveOnboardingShown()
-        return hasPremium && !archiveOnboardingShown
-    }
 }
 
 // MARK: - StateServiceError
@@ -1382,14 +1471,11 @@ enum StateServiceError: LocalizedError {
     /// There isn't an active account.
     case noActiveAccount
 
-    /// The user has no private key.
-    case noEncryptedPrivateKey
+    /// The user has no stored account cryptographic state.
+    case noAccountCryptographicState
 
     /// The user has no pin protected user key.
     case noPinProtectedUserKey
-
-    /// The user has no user key.
-    case noEncUserKey
 
     var errorDescription: String? {
         switch self {
@@ -1431,6 +1517,12 @@ actor DefaultStateService: StateService, ActiveAccountStateProvider, ConfigState
     /// A subject containing the app theme.
     private var appThemeSubject: CurrentValueSubject<AppTheme, Never>
 
+    /// A subject containing the time the user last dismissed the vault's autofill action card.
+    private var autofillActionCardDismissedSubject: CurrentValueSubject<Date?, Never>
+
+    /// A subject containing whether the user opted out of the vault's autofill action card.
+    private var autofillActionCardOptedOutSubject: CurrentValueSubject<Bool, Never>
+
     /// A subject containing the connect to watch value.
     private var connectToWatchByUserIdSubject = CurrentValueSubject<[String: Bool], Never>([:])
 
@@ -1445,9 +1537,6 @@ actor DefaultStateService: StateService, ActiveAccountStateProvider, ConfigState
 
     /// A service used to access data in the keychain.
     let keychainRepository: KeychainRepository
-
-    /// Provides the present time for time-based calculations.
-    let timeProvider: TimeProvider
 
     /// A service used to access user session data in the keychain.
     private let userSessionKeychainRepository: UserSessionKeychainRepository
@@ -1473,7 +1562,6 @@ actor DefaultStateService: StateService, ActiveAccountStateProvider, ConfigState
     ///  - dataStore: The data store that handles performing data requests.
     ///  - errorReporter: The service used by the application to report non-fatal errors.
     ///  - keychainRepository: A service used to access data in the keychain.
-    ///  - timeProvider: Provides the present time for time-based calculations.
     ///  - userSessionKeychainRepository: A service used to access user session data in the keychain.
     ///
     init(
@@ -1481,17 +1569,17 @@ actor DefaultStateService: StateService, ActiveAccountStateProvider, ConfigState
         dataStore: DataStore,
         errorReporter: ErrorReporter,
         keychainRepository: KeychainRepository,
-        timeProvider: TimeProvider,
         userSessionKeychainRepository: UserSessionKeychainRepository,
     ) {
         self.appSettingsStore = appSettingsStore
         self.dataStore = dataStore
         self.errorReporter = errorReporter
         self.keychainRepository = keychainRepository
-        self.timeProvider = timeProvider
         self.userSessionKeychainRepository = userSessionKeychainRepository
 
         appThemeSubject = CurrentValueSubject(AppTheme(appSettingsStore.appTheme))
+        autofillActionCardDismissedSubject = CurrentValueSubject(appSettingsStore.autofillActionCardDismissedDate())
+        autofillActionCardOptedOutSubject = CurrentValueSubject(appSettingsStore.autofillActionCardOptedOut())
         showWebIconsSubject = CurrentValueSubject(!appSettingsStore.disableWebIcons)
 
         Task {
@@ -1511,8 +1599,8 @@ actor DefaultStateService: StateService, ActiveAccountStateProvider, ConfigState
         state.activeUserId = account.profile.userId
     }
 
-    func clearPins() async throws {
-        let userId = try getActiveAccountUserId()
+    func clearPins(userId: String?) async throws {
+        let userId = try userId ?? getActiveAccountUserId()
         accountVolatileData[userId]?.pinProtectedUserKey = nil
         appSettingsStore.setEncryptedPin(nil, userId: userId)
         appSettingsStore.setPinProtectedUserKey(key: nil, userId: userId)
@@ -1535,24 +1623,6 @@ actor DefaultStateService: StateService, ActiveAccountStateProvider, ConfigState
         }
     }
 
-    func doesActiveAccountHavePremium() async -> Bool {
-        do {
-            let account = try await getActiveAccount()
-            let hasPremiumPersonally = account.profile.hasPremiumPersonally ?? false
-            guard !hasPremiumPersonally else {
-                return true
-            }
-
-            let organizations = try await dataStore
-                .fetchAllOrganizations(userId: account.profile.userId)
-                .filter { $0.enabled && $0.usersGetPremium }
-            return !organizations.isEmpty
-        } catch {
-            errorReporter.log(error: error)
-            return false
-        }
-    }
-
     func getAccessTokenExpirationDate(userId: String) -> Date? {
         appSettingsStore.accessTokenExpirationDate(userId: userId)
     }
@@ -1569,16 +1639,12 @@ actor DefaultStateService: StateService, ActiveAccountStateProvider, ConfigState
         return account
     }
 
-    func getAccountEncryptionKeys(userId: String?) async throws -> AccountEncryptionKeys {
+    func getAccountCryptographicState(userId: String?) async throws -> WrappedAccountCryptographicState {
         let userId = try userId ?? getActiveAccountUserId()
-        guard let encryptedPrivateKey = appSettingsStore.encryptedPrivateKey(userId: userId) else {
-            throw StateServiceError.noEncryptedPrivateKey
+        guard let cryptographicState = appSettingsStore.accountCryptographicState(userId: userId) else {
+            throw StateServiceError.noAccountCryptographicState
         }
-        return AccountEncryptionKeys(
-            accountKeys: appSettingsStore.accountKeys(userId: userId),
-            encryptedPrivateKey: encryptedPrivateKey,
-            encryptedUserKey: appSettingsStore.encryptedUserKey(userId: userId),
-        )
+        return cryptographicState
     }
 
     func getAccountHasBeenUnlockedInteractively(userId: String?) async throws -> Bool {
@@ -1639,14 +1705,14 @@ actor DefaultStateService: StateService, ActiveAccountStateProvider, ConfigState
         appSettingsStore.archiveOnboardingShown
     }
 
-    func getPremiumUpgradeBannerDismissed(userId: String?) async throws -> Bool {
-        let userId = try userId ?? getActiveAccountUserId()
-        return appSettingsStore.premiumUpgradeBannerDismissed(userId: userId)
-    }
-
     func getClearClipboardValue(userId: String?) async throws -> ClearClipboardValue {
         let userId = try userId ?? getActiveAccountUserId()
         return appSettingsStore.clearClipboardValue(userId: userId)
+    }
+
+    func getCollapsedVaultListSectionIds(userId: String?) async throws -> [String] {
+        let userId = try userId ?? getActiveAccountUserId()
+        return appSettingsStore.collapsedVaultListSectionIds(userId: userId)
     }
 
     func getConnectToWatch(userId: String?) async throws -> Bool {
@@ -1674,14 +1740,14 @@ actor DefaultStateService: StateService, ActiveAccountStateProvider, ConfigState
         return appSettingsStore.encryptedPin(userId: userId)
     }
 
-    func getEnvironmentURLs(userId: String?) async throws -> EnvironmentURLData? {
-        let userId = try userId ?? getActiveAccountUserId()
-        return appSettingsStore.state?.accounts[userId]?.settings.environmentUrls
-    }
-
     func getEvents(userId: String?) async throws -> [EventData] {
         let userId = try userId ?? getActiveAccountUserId()
         return appSettingsStore.events(userId: userId)
+    }
+
+    func getFillAssistEnabled(userId: String?) async throws -> Bool {
+        let userId = try userId ?? getActiveAccountUserId()
+        return appSettingsStore.fillAssistEnabled(userId: userId)
     }
 
     func getFlightRecorderData() async -> FlightRecorderData? {
@@ -1730,17 +1796,25 @@ actor DefaultStateService: StateService, ActiveAccountStateProvider, ConfigState
         return appSettingsStore.notificationsLastRegistrationDate(userId: userId)
     }
 
+    func getOrganizationUserNotificationBannerDismissal(
+        userId: String?,
+    ) async throws -> OrganizationUserNotificationBannerDismissal? {
+        let userId = try userId ?? getActiveAccountUserId()
+        return appSettingsStore.organizationUserNotificationBannerDismissal(userId: userId)
+    }
+
     func getPasswordGenerationOptions(userId: String?) async throws -> PasswordGenerationOptions? {
         let userId = try userId ?? getActiveAccountUserId()
         return appSettingsStore.passwordGenerationOptions(userId: userId)
     }
 
-    func getPendingAppIntentActions() async -> [PendingAppIntentAction]? {
-        appSettingsStore.pendingAppIntentActions
+    func getPendingAccountSetupOnboarding(userId: String?) async throws -> Bool? {
+        let userId = try userId ?? getActiveAccountUserId()
+        return appSettingsStore.pendingAccountSetupOnboarding(userId: userId)
     }
 
-    func getPreAuthEnvironmentURLs() async -> EnvironmentURLData? {
-        appSettingsStore.preAuthEnvironmentURLs
+    func getPendingAppIntentActions() async -> [PendingAppIntentAction]? {
+        appSettingsStore.pendingAppIntentActions
     }
 
     func getAccountCreationEnvironmentURLs(email: String) async -> EnvironmentURLData? {
@@ -1857,16 +1931,29 @@ actor DefaultStateService: StateService, ActiveAccountStateProvider, ConfigState
         }
 
         appSettingsStore.setAccessTokenExpirationDate(nil, userId: knownUserId)
-        appSettingsStore.setAccountKeys(nil, userId: knownUserId)
-        appSettingsStore.setBiometricAuthenticationEnabled(nil, for: knownUserId)
+        appSettingsStore.setAccountCryptographicState(nil, userId: knownUserId)
         appSettingsStore.setDefaultUriMatchType(nil, userId: knownUserId)
         appSettingsStore.setDisableAutoTotpCopy(nil, userId: knownUserId)
-        appSettingsStore.setEncryptedPrivateKey(key: nil, userId: knownUserId)
-        appSettingsStore.setEncryptedUserKey(key: nil, userId: knownUserId)
         appSettingsStore.setHasPerformedSyncAfterLogin(nil, userId: knownUserId)
         appSettingsStore.setLastSyncTime(nil, userId: knownUserId)
         appSettingsStore.setMasterPasswordHash(nil, userId: knownUserId)
         appSettingsStore.setPasswordGenerationOptions(nil, userId: knownUserId)
+        appSettingsStore.setUserKeyId(nil, userId: knownUserId)
+        appSettingsStore.setV2UpgradeToken(nil, userId: knownUserId)
+
+        if userInitiated {
+            appSettingsStore.setPlanBadgeDismissed(false, userId: knownUserId)
+            appSettingsStore.setPreviousPersonalPremium(nil, userId: knownUserId)
+        }
+
+        // Reset the organization user notification banner dismissal so the banner can reappear on the next
+        // login. A user-initiated (hard) logout always clears it; a soft logout (e.g. a vault-timeout logout)
+        // clears it only when the banner is configured to show after every login.
+        let bannerDismissal = appSettingsStore.organizationUserNotificationBannerDismissal(userId: knownUserId)
+        if userInitiated || bannerDismissal?.showAfterEveryLogin == true {
+            appSettingsStore.setOrganizationUserNotificationBannerDismissal(nil, userId: knownUserId)
+        }
+
         try await keychainRepository.clearLocalUserDataKeyStates(userId: knownUserId)
 
         try await dataStore.deleteDataForUser(userId: knownUserId)
@@ -1903,11 +1990,12 @@ actor DefaultStateService: StateService, ActiveAccountStateProvider, ConfigState
         }
     }
 
-    func setAccountEncryptionKeys(_ encryptionKeys: AccountEncryptionKeys, userId: String?) async throws {
+    func setAccountCryptographicState(
+        _ cryptographicState: WrappedAccountCryptographicState,
+        userId: String?,
+    ) async throws {
         let userId = try userId ?? getActiveAccountUserId()
-        appSettingsStore.setAccountKeys(encryptionKeys.accountKeys, userId: userId)
-        appSettingsStore.setEncryptedPrivateKey(key: encryptionKeys.encryptedPrivateKey, userId: userId)
-        appSettingsStore.setEncryptedUserKey(key: encryptionKeys.encryptedUserKey, userId: userId)
+        appSettingsStore.setAccountCryptographicState(cryptographicState, userId: userId)
     }
 
     func setAccountHasBeenUnlockedInteractively(userId: String?, value: Bool) async throws {
@@ -1996,14 +2084,14 @@ actor DefaultStateService: StateService, ActiveAccountStateProvider, ConfigState
         appSettingsStore.archiveOnboardingShown = shown
     }
 
-    func setPremiumUpgradeBannerDismissed(_ dismissed: Bool, userId: String?) async throws {
-        let userId = try userId ?? getActiveAccountUserId()
-        appSettingsStore.setPremiumUpgradeBannerDismissed(dismissed, userId: userId)
-    }
-
     func setClearClipboardValue(_ clearClipboardValue: ClearClipboardValue?, userId: String?) async throws {
         let userId = try userId ?? getActiveAccountUserId()
         appSettingsStore.setClearClipboardValue(clearClipboardValue, userId: userId)
+    }
+
+    func setCollapsedVaultListSectionIds(_ ids: [String], userId: String?) async throws {
+        let userId = try userId ?? getActiveAccountUserId()
+        appSettingsStore.setCollapsedVaultListSectionIds(ids, userId: userId)
     }
 
     func setConnectToWatch(_ connectToWatch: Bool, userId: String?) async throws {
@@ -2029,6 +2117,11 @@ actor DefaultStateService: StateService, ActiveAccountStateProvider, ConfigState
     func setEvents(_ events: [EventData], userId: String?) async throws {
         let userId = try userId ?? getActiveAccountUserId()
         appSettingsStore.setEvents(events, userId: userId)
+    }
+
+    func setFillAssistEnabled(_ fillAssistEnabled: Bool, userId: String?) async throws {
+        let userId = try userId ?? getActiveAccountUserId()
+        appSettingsStore.setFillAssistEnabled(fillAssistEnabled, userId: userId)
     }
 
     func setFlightRecorderData(_ data: FlightRecorderData?) async {
@@ -2091,9 +2184,22 @@ actor DefaultStateService: StateService, ActiveAccountStateProvider, ConfigState
         appSettingsStore.setNotificationsLastRegistrationDate(date, userId: userId)
     }
 
+    func setOrganizationUserNotificationBannerDismissal(
+        _ dismissal: OrganizationUserNotificationBannerDismissal?,
+        userId: String?,
+    ) async throws {
+        let userId = try userId ?? getActiveAccountUserId()
+        appSettingsStore.setOrganizationUserNotificationBannerDismissal(dismissal, userId: userId)
+    }
+
     func setPasswordGenerationOptions(_ options: PasswordGenerationOptions?, userId: String?) async throws {
         let userId = try userId ?? getActiveAccountUserId()
         appSettingsStore.setPasswordGenerationOptions(options, userId: userId)
+    }
+
+    func setPendingAccountSetupOnboarding(_ isPending: Bool?, userId: String?) async throws {
+        let userId = try userId ?? getActiveAccountUserId()
+        appSettingsStore.setPendingAccountSetupOnboarding(isPending, userId: userId)
     }
 
     func setPendingAppIntentActions(actions: [PendingAppIntentAction]?) async {
@@ -2133,10 +2239,6 @@ actor DefaultStateService: StateService, ActiveAccountStateProvider, ConfigState
         ].pinProtectedUserKey = pinProtectedUserKey
     }
 
-    func setPreAuthEnvironmentURLs(_ urls: EnvironmentURLData) async {
-        appSettingsStore.preAuthEnvironmentURLs = urls
-    }
-
     func setAccountCreationEnvironmentURLs(urls: EnvironmentURLData, email: String) async {
         appSettingsStore.setAccountCreationEnvironmentURLs(
             environmentURLData: urls,
@@ -2160,6 +2262,11 @@ actor DefaultStateService: StateService, ActiveAccountStateProvider, ConfigState
     func setServerConfig(_ config: ServerConfig?, userId: String?) async throws {
         let userId = try userId ?? getActiveAccountUserId()
         appSettingsStore.setServerConfig(config, userId: userId)
+        if let fillAssistRulesUrl = config?.environment?.fillAssistRules.flatMap(URL.init) {
+            guard var state = appSettingsStore.state else { return }
+            state.accounts[userId]?.settings.environmentUrls?.fillAssistRulesUrl = fillAssistRulesUrl
+            appSettingsStore.state = state
+        }
     }
 
     func setShouldTrustDevice(_ shouldTrustDevice: Bool?, userId: String) {
@@ -2223,6 +2330,7 @@ actor DefaultStateService: StateService, ActiveAccountStateProvider, ConfigState
         profile.email = response.email ?? profile.email
         profile.emailVerified = response.emailVerified
         profile.name = response.name
+        profile.premiumTrialEndDate = response.premiumTrialEndDate
         profile.stamp = response.securityStamp
         profile.twoFactorEnabled = response.twoFactorEnabled
 
@@ -2357,6 +2465,144 @@ struct AccountVolatileData {
     var hasBeenUnlockedInteractively = false
 }
 
+// MARK: PremiumStatusStateService
+
+extension DefaultStateService: PremiumStatusStateService {
+    func getHasPremiumPersonally(userId: String?) async throws -> Bool {
+        let userId = try userId ?? getActiveAccountUserId()
+        return try getAccount(userId: userId).profile.hasPremiumPersonally ?? false
+    }
+
+    func getPremiumTrialEndDate(userId: String?) async throws -> Date? {
+        let userId = try userId ?? getActiveAccountUserId()
+        return try getAccount(userId: userId).profile.premiumTrialEndDate
+    }
+}
+
+// MARK: BillingStateService
+
+extension DefaultStateService: BillingStateService {
+    // MARK: Plan Badge
+
+    func getPlanBadgeDismissed(userId: String?) async throws -> Bool {
+        let userId = try userId ?? getActiveAccountUserId()
+        return appSettingsStore.planBadgeDismissed(userId: userId)
+    }
+
+    func setPlanBadgeDismissed(_ dismissed: Bool, userId: String?) async throws {
+        let userId = try userId ?? getActiveAccountUserId()
+        appSettingsStore.setPlanBadgeDismissed(dismissed, userId: userId)
+    }
+
+    // MARK: Premium Trial End Acknowledged
+
+    func getPremiumTrialEndAcknowledged(userId: String?) async throws -> Bool {
+        let userId = try userId ?? getActiveAccountUserId()
+        return appSettingsStore.premiumTrialEndAcknowledged(userId: userId)
+    }
+
+    func setPremiumTrialEndAcknowledged(_ acknowledged: Bool, userId: String?) async throws {
+        let userId = try userId ?? getActiveAccountUserId()
+        appSettingsStore.setPremiumTrialEndAcknowledged(acknowledged, userId: userId)
+    }
+
+    // MARK: Premium Trial Last Day Alert Shown
+
+    func getPremiumTrialLastDayAlertShown(userId: String?) async throws -> Bool {
+        let userId = try userId ?? getActiveAccountUserId()
+        return appSettingsStore.premiumTrialLastDayAlertShown(userId: userId)
+    }
+
+    func setPremiumTrialLastDayAlertShown(_ shown: Bool, userId: String?) async throws {
+        let userId = try userId ?? getActiveAccountUserId()
+        appSettingsStore.setPremiumTrialLastDayAlertShown(shown, userId: userId)
+    }
+
+    // MARK: Premium Trial Welcome Shown
+
+    func getPremiumTrialWelcomeShown(userId: String?) async throws -> Bool {
+        let userId = try userId ?? getActiveAccountUserId()
+        return appSettingsStore.premiumTrialWelcomeShown(userId: userId)
+    }
+
+    func setPremiumTrialWelcomeShown(_ shown: Bool, userId: String?) async throws {
+        let userId = try userId ?? getActiveAccountUserId()
+        appSettingsStore.setPremiumTrialWelcomeShown(shown, userId: userId)
+    }
+
+    // MARK: Premium Upgrade Banner
+
+    func getPremiumUpgradeBannerDismissed(userId: String?) async throws -> Bool {
+        let userId = try userId ?? getActiveAccountUserId()
+        return appSettingsStore.premiumUpgradeBannerDismissed(userId: userId)
+    }
+
+    func setPremiumUpgradeBannerDismissed(_ dismissed: Bool, userId: String?) async throws {
+        let userId = try userId ?? getActiveAccountUserId()
+        appSettingsStore.setPremiumUpgradeBannerDismissed(dismissed, userId: userId)
+    }
+
+    // MARK: Premium Upgrade Pending
+
+    func getPremiumUpgradePending(userId: String?) async throws -> Bool {
+        let userId = try userId ?? getActiveAccountUserId()
+        return appSettingsStore.premiumUpgradePending(userId: userId)
+    }
+
+    func setPremiumUpgradePending(_ pending: Bool, userId: String?) async throws {
+        let userId = try userId ?? getActiveAccountUserId()
+        appSettingsStore.setPremiumUpgradePending(pending, userId: userId)
+    }
+
+    // MARK: Previous Personal Premium
+
+    func getPreviousPersonalPremium(userId: String?) async throws -> Bool? {
+        let userId = try userId ?? getActiveAccountUserId()
+        return appSettingsStore.previousPersonalPremium(userId: userId)
+    }
+
+    func setPreviousPersonalPremium(_ previousPersonalPremium: Bool?, userId: String?) async throws {
+        let userId = try userId ?? getActiveAccountUserId()
+        appSettingsStore.setPreviousPersonalPremium(previousPersonalPremium, userId: userId)
+    }
+
+    // MARK: Subscription
+
+    func getHasPersonalSubscription(userId: String?) async throws -> Bool? {
+        let userId = try userId ?? getActiveAccountUserId()
+        return appSettingsStore.hasPersonalSubscription(userId: userId)
+    }
+
+    func setHasPersonalSubscription(_ hasPersonalSubscription: Bool, userId: String?) async throws {
+        let userId = try userId ?? getActiveAccountUserId()
+        appSettingsStore.setHasPersonalSubscription(hasPersonalSubscription, userId: userId)
+    }
+
+    // MARK: Subscription Attention Card
+
+    func getSubscriptionAttentionCardVisible() async throws -> Bool {
+        let userId = try getActiveAccountUserId()
+        return appSettingsStore.subscriptionAttentionCardVisible(userId: userId)
+    }
+
+    func setSubscriptionAttentionCardVisible(_ visible: Bool) async throws {
+        let userId = try getActiveAccountUserId()
+        appSettingsStore.setSubscriptionAttentionCardVisible(visible, userId: userId)
+    }
+
+    // MARK: Upgraded to Premium Card
+
+    func getUpgradedToPremiumActionCardVisible(userId: String?) async throws -> Bool {
+        let userId = try userId ?? getActiveAccountUserId()
+        return appSettingsStore.upgradedToPremiumActionCardVisible(userId: userId)
+    }
+
+    func setUpgradedToPremiumActionCardVisible(_ visible: Bool, userId: String?) async throws {
+        let userId = try userId ?? getActiveAccountUserId()
+        appSettingsStore.setUpgradedToPremiumActionCardVisible(visible, userId: userId)
+    }
+}
+
 // MARK: BiometricsStateService
 
 extension DefaultStateService: BiometricsStateService {
@@ -2368,6 +2614,102 @@ extension DefaultStateService: BiometricsStateService {
     func setBiometricAuthenticationEnabled(_ isEnabled: Bool?, userId: String?) async throws {
         let userId = try userId ?? getActiveAccountUserId()
         appSettingsStore.setBiometricAuthenticationEnabled(isEnabled, for: userId)
+    }
+}
+
+// MARK: - DebugStateService
+
+extension DefaultStateService {
+    func addFillAssistDebugRule(
+        domain: String,
+        usernameFieldId: String,
+        passwordFieldId: String,
+    ) async throws {
+        let usernameAttributes = FillAssistFieldAttributes(
+            id: usernameFieldId,
+            name: nil,
+            role: nil,
+            tagName: nil,
+            type: nil,
+        )
+        let passwordAttributes = FillAssistFieldAttributes(
+            id: passwordFieldId,
+            name: nil,
+            role: nil,
+            tagName: nil,
+            type: nil,
+        )
+
+        let userId = try getActiveAccountUserId()
+        let existing = appSettingsStore.fillAssistCachedData(userId: userId)
+
+        var rules = existing?.rules ?? [:]
+        rules[domain] = FillAssistHostRules(fields: [
+            "username": [usernameAttributes],
+            "password": [passwordAttributes],
+        ])
+
+        let data = FillAssistCachedData(
+            cid: existing?.cid ?? "debug",
+            rules: rules,
+            sourceUrl: existing?.sourceUrl ?? "",
+        )
+        appSettingsStore.setFillAssistCachedData(data, userId: userId)
+
+        let newFingerprint = try DefaultDataFingerprintService().fingerprint(for: data)
+        try await keychainRepository.setUserAuthKey(
+            for: .fillAssistRulesFingerprint(userId: userId),
+            value: newFingerprint,
+        )
+    }
+
+    func clearAutofillActionCardDismissal() async {
+        await setAutofillActionCardDismissedDate(nil)
+    }
+
+    func clearAutofillActionCardOptOut() async {
+        await setAutofillActionCardOptedOut(false)
+    }
+
+    func clearFillAssistCache() async throws {
+        let userId = try getActiveAccountUserId()
+        appSettingsStore.setFillAssistCachedData(nil, userId: userId)
+        appSettingsStore.setFillAssistLastFetchTimestamp(nil, userId: userId)
+        try await keychainRepository.deleteUserAuthKey(for: .fillAssistRulesFingerprint(userId: userId))
+    }
+
+    func clearMasterPasswordUnlockForActiveAccount() async throws {
+        let userId = try getActiveAccountUserId()
+        await clearAccountMasterPasswordUnlockData(userId: userId)
+    }
+
+    func markAccountSetupOnboardingPendingForActiveAccount() async throws {
+        let userId = try getActiveAccountUserId()
+        appSettingsStore.setPendingAccountSetupOnboarding(true, userId: userId)
+    }
+
+    func resetPremiumTrialNoticesForActiveAccount() async throws {
+        let userId = try getActiveAccountUserId()
+        appSettingsStore.setPremiumTrialEndAcknowledged(false, userId: userId)
+        appSettingsStore.setPremiumTrialLastDayAlertShown(false, userId: userId)
+        appSettingsStore.setPremiumTrialWelcomeShown(false, userId: userId)
+    }
+}
+
+// MARK: EnvironmentStateService
+
+extension DefaultStateService: EnvironmentStateService {
+    func getEnvironmentURLs(userId: String?) async throws -> EnvironmentURLData? {
+        let userId = try userId ?? getActiveAccountUserId()
+        return appSettingsStore.state?.accounts[userId]?.settings.environmentUrls
+    }
+
+    func getPreAuthEnvironmentURLs() async -> EnvironmentURLData? {
+        appSettingsStore.preAuthEnvironmentURLs
+    }
+
+    func setPreAuthEnvironmentURLs(_ urls: EnvironmentURLData) async {
+        appSettingsStore.preAuthEnvironmentURLs = urls
     }
 }
 
@@ -2451,11 +2793,173 @@ extension DefaultStateService: UserSessionStateService {
 // MARK: Autofill
 
 extension DefaultStateService: AutofillStateService {
+    func autofillActionCardDismissedDatePublisher() async -> AnyPublisher<Date?, Never> {
+        autofillActionCardDismissedSubject.eraseToAnyPublisher()
+    }
+
+    func autofillActionCardOptedOutPublisher() async -> AnyPublisher<Bool, Never> {
+        autofillActionCardOptedOutSubject.eraseToAnyPublisher()
+    }
+
     func getLastRequestToTurnOnCredentialProvider() async -> Date? {
         appSettingsStore.lastRequestToTurnOnCredentialProvider()
     }
 
+    func setAutofillActionCardDismissedDate(_ date: Date?) async {
+        appSettingsStore.setAutofillActionCardDismissedDate(date)
+        autofillActionCardDismissedSubject.send(date)
+    }
+
+    func setAutofillActionCardOptedOut(_ optedOut: Bool) async {
+        appSettingsStore.setAutofillActionCardOptedOut(optedOut)
+        autofillActionCardOptedOutSubject.send(optedOut)
+    }
+
     func setLastRequestToTurnOnCredentialProvider(_ date: Date?) async {
         appSettingsStore.setLastRequestToTurnOnCredentialProvider(date)
+    }
+}
+
+// MARK: SdkStateBridgeStateService
+
+extension DefaultStateService: SdkStateBridgeStateService {
+    // MARK: Account Cryptographic State
+
+    func getAccountCryptographicState(userId: String) async -> WrappedAccountCryptographicState? {
+        appSettingsStore.accountCryptographicState(userId: userId)
+    }
+
+    func setAccountCryptographicState(_ state: WrappedAccountCryptographicState?, userId: String) async {
+        appSettingsStore.setAccountCryptographicState(state, userId: userId)
+    }
+
+    // MARK: Encrypted Pin
+
+    func setEncryptedPin(_ encryptedPin: String?, userId: String) async {
+        appSettingsStore.setEncryptedPin(encryptedPin, userId: userId)
+    }
+
+    // MARK: Ephemeral Pin Envelope
+
+    func getEphemeralPinEnvelope(userId: String) async -> String? {
+        accountVolatileData[userId]?.pinProtectedUserKey
+    }
+
+    func setEphemeralPinEnvelope(_ envelope: String?, userId: String) async {
+        accountVolatileData[userId, default: AccountVolatileData()].pinProtectedUserKey = envelope
+    }
+
+    // MARK: Kdf Config
+
+    func clearKdfConfig(userId: String) async {
+        do {
+            try updateAccountProfile(userId: userId) { profile in
+                profile.kdfType = nil
+                profile.kdfIterations = nil
+                profile.kdfMemory = nil
+                profile.kdfParallelism = nil
+            }
+        } catch {
+            errorReporter.log(error: error)
+        }
+    }
+
+    func getKdfConfig(userId: String) async -> BitwardenSdk.Kdf? {
+        do {
+            let profile = try getAccount(userId: userId).profile
+            guard let kdfType = profile.kdfType, let kdfIterations = profile.kdfIterations else {
+                return nil
+            }
+            return KdfConfig(
+                kdfType: kdfType,
+                iterations: kdfIterations,
+                memory: profile.kdfMemory,
+                parallelism: profile.kdfParallelism,
+            ).sdkKdf
+        } catch {
+            errorReporter.log(error: error)
+            return nil
+        }
+    }
+
+    func setKdfConfig(_ kdf: BitwardenSdk.Kdf, userId: String) async {
+        do {
+            try await setAccountKdf(KdfConfig(kdf: kdf), userId: userId)
+        } catch {
+            errorReporter.log(error: error)
+        }
+    }
+
+    // MARK: Master Password Unlock Data
+
+    func clearAccountMasterPasswordUnlockData(userId: String) async {
+        do {
+            try updateAccountProfile(userId: userId) { profile in
+                profile.userDecryptionOptions?.masterPasswordUnlock = nil
+            }
+        } catch {
+            errorReporter.log(error: error)
+        }
+    }
+
+    func getAccountMasterPasswordUnlock(userId: String) async -> MasterPasswordUnlockData? {
+        do {
+            let account = try getAccount(userId: userId)
+            guard let responseModel = account.profile.userDecryptionOptions?.masterPasswordUnlock else {
+                return nil
+            }
+            return MasterPasswordUnlockData(responseModel: responseModel)
+        } catch {
+            errorReporter.log(error: error)
+            return nil
+        }
+    }
+
+    // MARK: Persistent Pin Envelope
+
+    func getPersistentPinEnvelope(userId: String) async -> String? {
+        appSettingsStore.pinProtectedUserKeyEnvelope(userId: userId)
+    }
+
+    func setPersistentPinEnvelope(_ envelope: String?, userId: String) async {
+        appSettingsStore.setPinProtectedUserKeyEnvelope(key: envelope, userId: userId)
+
+        // Remove any legacy pin protected user key, mirroring `setPinKeys`/`clearPins`.
+        appSettingsStore.setPinProtectedUserKey(key: nil, userId: userId)
+    }
+
+    // MARK: User Key Id
+
+    func getUserKeyId(userId: String) async -> String? {
+        appSettingsStore.userKeyId(userId: userId)
+    }
+
+    func setUserKeyId(_ keyId: String?, userId: String) async {
+        appSettingsStore.setUserKeyId(keyId, userId: userId)
+    }
+
+    // MARK: V2 Encrypted Migrations Grace Period Start
+
+    func getV2EncryptedMigrationsGracePeriodStart(
+        userId: String,
+    ) async -> V2EncryptedMigrationsGracePeriodStart? {
+        appSettingsStore.v2EncryptedMigrationsGracePeriodStart(userId: userId)
+    }
+
+    func setV2EncryptedMigrationsGracePeriodStart(
+        _ date: V2EncryptedMigrationsGracePeriodStart?,
+        userId: String,
+    ) async {
+        appSettingsStore.setV2EncryptedMigrationsGracePeriodStart(date, userId: userId)
+    }
+
+    // MARK: V2 Upgrade Token
+
+    func getV2UpgradeToken(userId: String) async -> V2UpgradeToken? {
+        appSettingsStore.v2UpgradeToken(userId: userId)
+    }
+
+    func setV2UpgradeToken(_ token: V2UpgradeToken?, userId: String) async {
+        appSettingsStore.setV2UpgradeToken(token, userId: userId)
     }
 }

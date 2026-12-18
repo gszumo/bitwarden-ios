@@ -8,6 +8,7 @@ import TestHelpers
 import XCTest
 
 @testable import AuthenticatorShared
+@testable import AuthenticatorSharedMocks
 
 class AuthenticatorItemRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_body_length
     // MARK: Properties
@@ -20,6 +21,7 @@ class AuthenticatorItemRepositoryTests: BitwardenTestCase { // swiftlint:disable
     var errorReporter: MockErrorReporter!
     var sharedItemService: MockAuthenticatorBridgeItemService!
     var subject: DefaultAuthenticatorItemRepository!
+    var totpItemDisplayStateService: MockTOTPItemDisplayStateService!
     var timeProvider: MockTimeProvider!
     var totpService: MockTOTPService!
 
@@ -36,6 +38,8 @@ class AuthenticatorItemRepositoryTests: BitwardenTestCase { // swiftlint:disable
         errorReporter = MockErrorReporter()
         sharedItemService = MockAuthenticatorBridgeItemService()
         timeProvider = MockTimeProvider(.mockTime(Date()))
+        totpItemDisplayStateService = MockTOTPItemDisplayStateService()
+        totpItemDisplayStateService.getShowNextTOTPCodeReturnValue = false
         totpService = MockTOTPService()
 
         subject = DefaultAuthenticatorItemRepository(
@@ -46,6 +50,7 @@ class AuthenticatorItemRepositoryTests: BitwardenTestCase { // swiftlint:disable
             errorReporter: errorReporter,
             sharedItemService: sharedItemService,
             timeProvider: timeProvider,
+            totpItemDisplayStateService: totpItemDisplayStateService,
             totpService: totpService,
         )
     }
@@ -59,6 +64,7 @@ class AuthenticatorItemRepositoryTests: BitwardenTestCase { // swiftlint:disable
         cryptographyService = nil
         sharedItemService = nil
         subject = nil
+        totpItemDisplayStateService = nil
         timeProvider = nil
     }
 
@@ -187,7 +193,14 @@ class AuthenticatorItemRepositoryTests: BitwardenTestCase { // swiftlint:disable
             codeGenerationDate: timeProvider.presentTime,
             period: 30,
         )
+        let nextCodeModel = TOTPCodeModel(
+            code: "246813",
+            codeGenerationDate: timeProvider.presentTime,
+            period: 30,
+        )
+        totpItemDisplayStateService.getShowNextTOTPCodeReturnValue = true
         totpService.getTotpCodeResult = .success(newCodeModel)
+        totpService.getNextTOTPCodeResult = .success(nextCodeModel)
 
         let item = ItemListItem.fixture()
         let sharedItem = ItemListItem.fixtureShared()
@@ -199,6 +212,7 @@ class AuthenticatorItemRepositoryTests: BitwardenTestCase { // swiftlint:disable
         XCTAssertEqual(actual.name, item.name)
         XCTAssertEqual(actual.accountName, item.accountName)
         XCTAssertEqual(actual.totpCodeModel, newCodeModel)
+        XCTAssertEqual(actual.nextTotpCodeModel, nextCodeModel)
 
         let shared = try XCTUnwrap(result[1])
 
@@ -206,11 +220,31 @@ class AuthenticatorItemRepositoryTests: BitwardenTestCase { // swiftlint:disable
         XCTAssertEqual(shared.name, sharedItem.name)
         XCTAssertEqual(shared.accountName, sharedItem.accountName)
         XCTAssertEqual(shared.totpCodeModel, newCodeModel)
+        XCTAssertEqual(shared.nextTotpCodeModel, nextCodeModel)
 
         let syncError = try XCTUnwrap(result[2])
         XCTAssertEqual(syncError, ItemListItem.syncError())
 
         XCTAssertTrue(errorReporter.errors.isEmpty)
+    }
+
+    /// `refreshTOTPCodes(on:)` skips next-code generation when `showNextTOTPCode` is disabled.
+    func test_refreshTOTPCodes_showNextTOTPCode_disabled() async throws {
+        let newCodeModel = TOTPCodeModel(
+            code: "987654",
+            codeGenerationDate: timeProvider.presentTime,
+            period: 30,
+        )
+        totpItemDisplayStateService.getShowNextTOTPCodeReturnValue = false
+        totpService.getTotpCodeResult = .success(newCodeModel)
+
+        let item = ItemListItem.fixture()
+        let result = try await subject.refreshTOTPCodes(for: [item])
+
+        let actual = try XCTUnwrap(result[0])
+        XCTAssertEqual(actual.totpCodeModel, newCodeModel)
+        XCTAssertNil(actual.nextTotpCodeModel)
+        XCTAssertNil(totpService.getNextTOTPCodeKey)
     }
 
     /// `saveTemporarySharedItem(_)` saves a temporary item into the Authenticator Bridge shared store.
@@ -677,6 +711,91 @@ class AuthenticatorItemRepositoryTests: BitwardenTestCase { // swiftlint:disable
         let foundItems = try await iterator.next()
 
         XCTAssertEqual(foundItems, [expected.last!])
+    }
+
+    /// `searchItemListPublisher()` matches an otpauth item with no issuer by its account name,
+    /// which is the name the list displays for it.
+    func test_searchItemListPublisher_otpAuthNoIssuer_matchesAccountName() async throws {
+        let items = [
+            AuthenticatorItem.fixture(
+                id: "1",
+                name: "myaccount",
+                totpKey: "otpauth://totp/myaccount?secret=JBSWY3DPEHPK3PXP",
+                username: nil,
+            ),
+            AuthenticatorItem.fixture(id: "2", name: "Other"),
+        ]
+        let codeModel = TOTPCodeModel(
+            code: "123456",
+            codeGenerationDate: timeProvider.presentTime,
+            period: 30,
+        )
+        totpService.getTotpCodeResult = .success(codeModel)
+
+        authItemService.authenticatorItemsSubject.send(items)
+
+        var iterator = try await subject.searchItemListPublisher(searchText: "myacc").makeAsyncIterator()
+        let foundItems = try await iterator.next()
+
+        XCTAssertEqual(foundItems?.map(\.id), ["1"])
+    }
+
+    /// `searchItemListPublisher()` matches an item with an issuer by its account name, since the
+    /// list displays the account name below the issuer.
+    func test_searchItemListPublisher_matchesAccountNameWithIssuer() async throws {
+        let items = [
+            AuthenticatorItem.fixture(
+                id: "1",
+                name: "GitHub",
+                totpKey: "otpauth://totp/GitHub:me@example.com?secret=JBSWY3DPEHPK3PXP&issuer=GitHub",
+                username: nil,
+            ),
+            AuthenticatorItem.fixture(id: "2", name: "Other", username: "someone@other.test"),
+        ]
+        let codeModel = TOTPCodeModel(
+            code: "123456",
+            codeGenerationDate: timeProvider.presentTime,
+            period: 30,
+        )
+        totpService.getTotpCodeResult = .success(codeModel)
+
+        authItemService.authenticatorItemsSubject.send(items)
+
+        var iterator = try await subject.searchItemListPublisher(searchText: "example.com").makeAsyncIterator()
+        let foundItems = try await iterator.next()
+
+        XCTAssertEqual(foundItems?.map(\.id), ["1"])
+    }
+
+    /// `searchItemListPublisher()` matches an item shared from the Password Manager app by its
+    /// account name.
+    @MainActor
+    func test_searchItemListPublisher_sharedItem_matchesAccountName() async throws {
+        application.canOpenUrlResponse = true
+        sharedItemService.syncOn = true
+        let sharedItem = AuthenticatorBridgeItemDataView.fixture(
+            accountDomain: "Domain",
+            accountEmail: "shared@example.com",
+            id: "shared-1",
+            name: "Shared",
+            totpKey: "JBSWY3DPEHPK3PXP",
+            username: "sharedaccount",
+        )
+        sharedItemService.storedItems = ["userId": [sharedItem]]
+        let codeModel = TOTPCodeModel(
+            code: "123456",
+            codeGenerationDate: timeProvider.presentTime,
+            period: 30,
+        )
+        totpService.getTotpCodeResult = .success(codeModel)
+
+        authItemService.authenticatorItemsSubject.send([AuthenticatorItem.fixture(id: "1", name: "Other")])
+        sharedItemService.sharedItemsSubject.send([sharedItem])
+
+        var iterator = try await subject.searchItemListPublisher(searchText: "sharedacc").makeAsyncIterator()
+        let foundItems = try await iterator.next()
+
+        XCTAssertEqual(foundItems?.map(\.id), ["shared-1"])
     }
 
     // MARK: - Private functions

@@ -11,14 +11,18 @@ import Testing
 
 // swiftlint:disable file_length
 
+/// Tests for the `BillingService` methods that don't touch cached billing state — checkout,
+/// subscription/plan lookups, self-hosted detection, and the `premiumStatusChanged` push handler.
 @MainActor
 struct BillingServiceTests { // swiftlint:disable:this type_body_length
     // MARK: Properties
 
     var billingAPIService: MockBillingAPIService!
+    var billingStateService: MockBillingStateService!
     var configService: MockConfigService!
     var environmentService: MockEnvironmentService!
     var errorReporter: MockErrorReporter!
+    var premiumStatusService: MockPremiumStatusService!
     var stateService: MockStateService!
     var syncService: MockSyncService!
     var subject: DefaultBillingService!
@@ -27,21 +31,29 @@ struct BillingServiceTests { // swiftlint:disable:this type_body_length
 
     init() {
         billingAPIService = MockBillingAPIService()
+        billingAPIService.getSubscriptionReturnValue = .fixture()
+        billingStateService = MockBillingStateService()
+        billingStateService.getSubscriptionAttentionCardVisibleReturnValue = false
+        billingStateService.getUpgradedToPremiumActionCardVisibleReturnValue = false
         configService = MockConfigService()
-        configService.featureFlagsBool[.premiumUpgradePath] = true
-        environmentService = MockEnvironmentService()
+        environmentService = MockEnvironmentService.withDefaults()
         environmentService.region = .unitedStates
         errorReporter = MockErrorReporter()
+        premiumStatusService = MockPremiumStatusService.withDefaults()
         stateService = MockStateService()
+        stateService.activeAccount = .fixture()
         syncService = MockSyncService()
         subject = DefaultBillingService(
             billingAPIService: billingAPIService,
+            billingStateService: billingStateService,
             configService: configService,
-            debounceInterval: .milliseconds(100),
             environmentService: environmentService,
             errorReporter: errorReporter,
+            premiumStatusService: premiumStatusService,
             stateService: stateService,
             syncService: syncService,
+            timeProvider: MockTimeProvider(.currentTime),
+            debounceInterval: .milliseconds(100),
         )
     }
 
@@ -128,7 +140,7 @@ struct BillingServiceTests { // swiftlint:disable:this type_body_length
         #expect(billingAPIService.getPortalUrlCallsCount == 1)
     }
 
-    /// `getPremiumPlan()` returns the premium plan from the API service.
+    /// `getPremiumPlan()` returns the Premium plan from the API service.
     @Test
     func getPremiumPlan_success() async throws {
         let expectedPlan = PremiumPlanResponseModel(
@@ -269,7 +281,7 @@ struct BillingServiceTests { // swiftlint:disable:this type_body_length
         #expect(result.nextCharge != nil)
     }
 
-    /// `getSubscription()` maps unpaid status to updatePayment.
+    /// `getSubscription()` maps unpaid status to its own `.unpaid` plan status.
     @Test
     func getSubscription_unpaid() async throws {
         billingAPIService.getSubscriptionReturnValue = .fixture(
@@ -279,168 +291,205 @@ struct BillingServiceTests { // swiftlint:disable:this type_body_length
 
         let result = try await subject.getSubscription()
 
-        #expect(result.status == .updatePayment)
+        #expect(result.status == .unpaid)
         #expect(result.cancelAt != nil)
     }
 
-    /// `premiumCheckoutCanceled()` publishes `.canceled` and then resets the publisher value to nil.
+    /// `isPlanBadgeDismissed()` returns the dismissed value read from the state service.
+    @Test(arguments: [false, true])
+    func isPlanBadgeDismissed(dismissed: Bool) async {
+        billingStateService.getPlanBadgeDismissedReturnValue = dismissed
+
+        let result = await subject.isPlanBadgeDismissed()
+
+        #expect(result == dismissed)
+    }
+
+    /// `isPlanBadgeDismissed()` logs the error and returns `false` when the state read throws.
+    @Test
+    func isPlanBadgeDismissed_error() async {
+        billingStateService.getPlanBadgeDismissedThrowableError = StateServiceError.noActiveAccount
+
+        let result = await subject.isPlanBadgeDismissed()
+
+        #expect(result == false)
+        #expect(errorReporter.errors as? [StateServiceError] == [.noActiveAccount])
+    }
+
+    /// `premiumCheckoutCanceled()` publishes `.canceled`.
     @Test
     func premiumCheckoutCanceled() async throws {
         var statuses = [PremiumCheckoutStatus]()
         let cancellable = subject.premiumCheckoutStatusPublisher()
             .sink { statuses.append($0) }
+        defer { cancellable.cancel() }
 
         subject.premiumCheckoutCanceled()
 
         try await waitForAsync { !statuses.isEmpty }
         #expect(statuses == [.canceled])
-
-        // After .canceled + nil are sent, a new subscriber should receive nothing (nil is filtered).
-        var lateStatuses = [PremiumCheckoutStatus]()
-        let lateCancellable = subject.premiumCheckoutStatusPublisher()
-            .sink { lateStatuses.append($0) }
-        try await waitForAsync { lateStatuses.isEmpty }
     }
 
-    /// A subscriber connecting after `.pending` is emitted receives the pending status immediately
-    /// (CurrentValueSubject replays the last value to new subscribers).
+    /// `premiumCheckoutStatusPublisher()` doesn't replay an earlier status to a later subscriber.
     @Test
-    func premiumCheckoutStatusPublisher_lateSubscriberReceivesPendingStatus() async throws {
-        stateService.doesActiveAccountHavePremiumResult = false
+    func premiumCheckoutStatusPublisher_doesNotReplayToLateSubscriber() async throws {
         var earlyStatuses = [PremiumCheckoutStatus]()
         let earlyCancellable = subject.premiumCheckoutStatusPublisher()
             .sink { earlyStatuses.append($0) }
+        defer { earlyCancellable.cancel() }
+        subject.premiumCheckoutCanceled()
+        try await waitForAsync { earlyStatuses.count == 1 }
 
-        await subject.premiumStatusChanged()
-        try await waitForAsync { !earlyStatuses.isEmpty }
-
-        // Late subscriber connects after .pending was emitted and should receive it.
         var lateStatuses = [PremiumCheckoutStatus]()
         let lateCancellable = subject.premiumCheckoutStatusPublisher()
             .sink { lateStatuses.append($0) }
-        try await waitForAsync { !lateStatuses.isEmpty }
+        defer { lateCancellable.cancel() }
+        try await Task.sleep(nanoseconds: 200_000_000)
+        subject.premiumCheckoutCanceled()
 
-        #expect(lateStatuses == [.pending])
-        _ = earlyCancellable
-        _ = lateCancellable
+        try await waitForAsync { earlyStatuses.count == 2 }
+        #expect(lateStatuses.count == 1)
     }
 
-    /// `premiumStatusChanged()` returns early without syncing when the user already has premium.
+    /// `premiumStatusChanged()` force-syncs an account that already has Premium — the server
+    /// sends this push after every successful Premium payment (e.g. a past-due user paying),
+    /// which a Premium account's attention card needs to pick up.
     @Test
-    func premiumStatusChanged_alreadyHasPremium() async throws {
-        stateService.doesActiveAccountHavePremiumResult = true
-        var statuses = [PremiumCheckoutStatus]()
-        let cancellable = subject.premiumCheckoutStatusPublisher()
-            .sink { statuses.append($0) }
+    func premiumStatusChanged_alreadyHasPremium_forceSyncs() async {
+        premiumStatusService.doesAccountHavePremiumReturnValue = true
 
         await subject.premiumStatusChanged()
 
-        #expect(statuses.isEmpty)
-        #expect(!syncService.didFetchSync)
+        #expect(syncService.didFetchSync)
+        #expect(syncService.fetchSyncForceSync == true)
     }
 
-    /// `premiumStatusChanged()` publishes `.confirmed` when the user gains premium after sync.
+    /// `premiumStatusChanged()` only syncs: it publishes no checkout status, writes neither action
+    /// card, and leaves the subscription attention refresh to the sync's own completion handling,
+    /// even when the sync lands Premium.
     @Test
-    func premiumStatusChanged_confirmed() async throws {
-        // Start as non-premium so the guard passes, then switch to premium after sync.
-        stateService.doesActiveAccountHavePremiumResult = false
+    func premiumStatusChanged_premiumLanded_onlySyncs() async throws {
+        premiumStatusService.doesAccountHavePremiumReturnValue = false
         syncService.fetchSyncHandler = {
-            stateService.doesActiveAccountHavePremiumResult = true
+            premiumStatusService.doesAccountHavePremiumReturnValue = true
         }
         var statuses = [PremiumCheckoutStatus]()
         let cancellable = subject.premiumCheckoutStatusPublisher()
             .sink { statuses.append($0) }
+        defer { cancellable.cancel() }
 
         await subject.premiumStatusChanged()
 
-        // With instant mock sync, .syncing and .confirmed arrive within the 300ms debounce
-        // window, so only .confirmed (the last value) is delivered.
-        try await waitForAsync { !statuses.isEmpty }
-        #expect(statuses == [.confirmed])
-        #expect(syncService.didFetchSync)
-    }
-
-    /// `premiumStatusChanged()` resets the publisher value to nil after emitting `.confirmed`,
-    /// so late subscribers do not receive a stale `.confirmed` on connection.
-    @Test
-    func premiumStatusChanged_confirmed_resetsPublisherValue() async throws {
-        stateService.doesActiveAccountHavePremiumResult = false
-        syncService.fetchSyncHandler = {
-            stateService.doesActiveAccountHavePremiumResult = true
-        }
-        var earlyStatuses = [PremiumCheckoutStatus]()
-        let earlyCancellable = subject.premiumCheckoutStatusPublisher()
-            .sink { earlyStatuses.append($0) }
-
-        await subject.premiumStatusChanged()
-        try await waitForAsync { !earlyStatuses.isEmpty }
-
-        // A subscriber connecting after .confirmed + nil are emitted should receive nothing.
-        var lateStatuses = [PremiumCheckoutStatus]()
-        let lateCancellable = subject.premiumCheckoutStatusPublisher()
-            .sink { lateStatuses.append($0) }
-
-        try await waitForAsync { lateStatuses.isEmpty }
-    }
-
-    /// `premiumStatusChanged()` returns early without syncing when the premiumUpgradePath flag is disabled.
-    @Test
-    func premiumStatusChanged_featureFlagDisabled() async throws {
-        configService.featureFlagsBool[.premiumUpgradePath] = false
-        stateService.doesActiveAccountHavePremiumResult = false
-        var statuses = [PremiumCheckoutStatus]()
-        let cancellable = subject.premiumCheckoutStatusPublisher()
-            .sink { statuses.append($0) }
-
-        await subject.premiumStatusChanged()
-
+        // Wait out the 100ms debounce so a published status would have been delivered.
+        try await Task.sleep(nanoseconds: 200_000_000)
         #expect(statuses.isEmpty)
-        #expect(!syncService.didFetchSync)
-    }
-
-    /// `premiumStatusChanged()` publishes `.pending` when the user does not have premium after sync.
-    @Test
-    func premiumStatusChanged_pending() async throws {
-        stateService.doesActiveAccountHavePremiumResult = false
-        var statuses = [PremiumCheckoutStatus]()
-        let cancellable = subject.premiumCheckoutStatusPublisher()
-            .sink { statuses.append($0) }
-
-        await subject.premiumStatusChanged()
-
-        try await waitForAsync { !statuses.isEmpty }
-        #expect(statuses == [.pending])
         #expect(syncService.didFetchSync)
+        #expect(syncService.fetchSyncForceSync == true)
+        #expect(!billingAPIService.getSubscriptionCalled)
+        #expect(!billingStateService.setSubscriptionAttentionCardVisibleCalled)
+        #expect(!billingStateService.setUpgradedToPremiumActionCardVisibleCalled)
     }
 
-    /// `premiumStatusChanged()` returns early without syncing when the environment is self-hosted.
+    /// `premiumStatusChanged()` force-syncs a self-hosted account — self-hosted license changes
+    /// send this push without bumping the account revision date.
     @Test
-    func premiumStatusChanged_selfHosted() async throws {
+    func premiumStatusChanged_selfHosted_forceSyncs() async {
         environmentService.region = .selfHosted
-        stateService.doesActiveAccountHavePremiumResult = false
-        var statuses = [PremiumCheckoutStatus]()
-        let cancellable = subject.premiumCheckoutStatusPublisher()
-            .sink { statuses.append($0) }
 
         await subject.premiumStatusChanged()
 
-        #expect(statuses.isEmpty)
-        #expect(!syncService.didFetchSync)
+        #expect(syncService.didFetchSync)
+        #expect(syncService.fetchSyncForceSync == true)
     }
 
-    /// `premiumStatusChanged()` reports the error and publishes `.pending` when sync fails.
+    /// `premiumStatusChanged()` logs the error and publishes no checkout status when the sync fails.
     @Test
-    func premiumStatusChanged_syncError() async throws {
-        stateService.doesActiveAccountHavePremiumResult = false
+    func premiumStatusChanged_syncError_logsError() async throws {
         syncService.fetchSyncResult = .failure(URLError(.notConnectedToInternet))
         var statuses = [PremiumCheckoutStatus]()
         let cancellable = subject.premiumCheckoutStatusPublisher()
             .sink { statuses.append($0) }
+        defer { cancellable.cancel() }
 
         await subject.premiumStatusChanged()
 
-        try await waitForAsync { !statuses.isEmpty }
-        #expect(statuses == [.pending])
+        // Wait out the 100ms debounce so a published status would have been delivered.
+        try await Task.sleep(nanoseconds: 200_000_000)
+        #expect(statuses.isEmpty)
         #expect(errorReporter.errors.first is URLError)
+    }
+
+    /// `isSelfHosted()` returns `false` when the region is not self-hosted.
+    @Test
+    func isSelfHosted_cloudRegion_returnsFalse() async {
+        environmentService.region = .unitedStates
+
+        let result = await subject.isSelfHosted()
+
+        #expect(result == false)
+    }
+
+    /// `isSelfHosted()` returns `true` when self-hosted and the debug flag is off.
+    @Test
+    func isSelfHosted_selfHostedRegion_debugFlagOff_returnsTrue() async {
+        environmentService.region = .selfHosted
+        configService.featureFlagsBool[.debugDisableSelfHostPremiumCheck] = false
+
+        let result = await subject.isSelfHosted()
+
+        #expect(result == true)
+    }
+
+    /// `isSelfHosted()` returns `false` when self-hosted but the debug override flag is enabled.
+    @Test
+    func isSelfHosted_selfHostedRegion_debugFlagOn_returnsFalse() async {
+        environmentService.region = .selfHosted
+        configService.featureFlagsBool[.debugDisableSelfHostPremiumCheck] = true
+
+        let result = await subject.isSelfHosted()
+
+        #expect(result == false)
+    }
+
+    /// `isSelfHosted()` returns `true` for the internal QA region (any `bitwarden.pw` host) when
+    /// the debug flag is off, matching how `.internal` is treated as self-hosted elsewhere.
+    @Test
+    func isSelfHosted_internalRegion_debugFlagOff_returnsTrue() async {
+        environmentService.region = .internal
+        configService.featureFlagsBool[.debugDisableSelfHostPremiumCheck] = false
+
+        let result = await subject.isSelfHosted()
+
+        #expect(result == true)
+    }
+
+    /// `isSelfHosted()` returns `false` for the internal QA region when the debug override flag is enabled.
+    @Test
+    func isSelfHosted_internalRegion_debugFlagOn_returnsFalse() async {
+        environmentService.region = .internal
+        configService.featureFlagsBool[.debugDisableSelfHostPremiumCheck] = true
+
+        let result = await subject.isSelfHosted()
+
+        #expect(result == false)
+    }
+
+    /// `setPlanBadgeDismissed()` records the Plan badge as dismissed.
+    @Test
+    func setPlanBadgeDismissed() async {
+        await subject.setPlanBadgeDismissed()
+
+        #expect(billingStateService.setPlanBadgeDismissedReceivedArguments?.dismissed == true)
+        #expect(billingStateService.setPlanBadgeDismissedReceivedArguments?.userId == nil)
+    }
+
+    /// `setPlanBadgeDismissed()` logs the error when the state write throws.
+    @Test
+    func setPlanBadgeDismissed_error() async {
+        billingStateService.setPlanBadgeDismissedThrowableError = StateServiceError.noActiveAccount
+
+        await subject.setPlanBadgeDismissed()
+
+        #expect(errorReporter.errors as? [StateServiceError] == [.noActiveAccount])
     }
 }

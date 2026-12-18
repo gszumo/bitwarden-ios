@@ -6,18 +6,21 @@ import TestHelpers
 import XCTest
 
 @testable import BitwardenShared
+@testable import BitwardenSharedMocks
 
 // swiftlint:disable file_length
 
 class GeneratorProcessorTests: BitwardenTestCase { // swiftlint:disable:this type_body_length
     // MARK: Properties
 
+    var billingService: MockBillingService!
     var configService: MockConfigService!
     var coordinator: MockCoordinator<GeneratorRoute, Void>!
     var errorReporter: MockErrorReporter!
     var generatorRepository: MockGeneratorRepository!
     var pasteboardService: MockPasteboardService!
     var policyService: MockPolicyService!
+    var premiumStatusService: MockPremiumStatusService!
     var reviewPromptService: MockReviewPromptService!
     var stateService: MockStateService!
     var subject: GeneratorProcessor!
@@ -27,12 +30,15 @@ class GeneratorProcessorTests: BitwardenTestCase { // swiftlint:disable:this typ
     override func setUp() {
         super.setUp()
 
+        billingService = MockBillingService()
+        billingService.shouldShowUpgradedToPremiumActionCardReturnValue = false
         configService = MockConfigService()
         coordinator = MockCoordinator()
         errorReporter = MockErrorReporter()
         generatorRepository = MockGeneratorRepository()
         pasteboardService = MockPasteboardService()
         policyService = MockPolicyService()
+        premiumStatusService = MockPremiumStatusService.withDefaults()
         reviewPromptService = MockReviewPromptService()
         stateService = MockStateService()
 
@@ -42,31 +48,35 @@ class GeneratorProcessorTests: BitwardenTestCase { // swiftlint:disable:this typ
     override func tearDown() {
         super.tearDown()
 
+        billingService = nil
         configService = nil
         coordinator = nil
         errorReporter = nil
         generatorRepository = nil
         pasteboardService = nil
         policyService = nil
+        premiumStatusService = nil
         reviewPromptService = nil
         stateService = nil
         subject = nil
     }
 
     @MainActor
-    func setUpSubject() {
+    func setUpSubject(state: GeneratorState = GeneratorState()) {
         subject = GeneratorProcessor(
             coordinator: coordinator.asAnyCoordinator(),
             services: ServiceContainer.withMocks(
+                billingService: billingService,
                 configService: configService,
                 errorReporter: errorReporter,
                 generatorRepository: generatorRepository,
                 pasteboardService: pasteboardService,
                 policyService: policyService,
+                premiumStatusService: premiumStatusService,
                 reviewPromptService: reviewPromptService,
                 stateService: stateService,
             ),
-            state: GeneratorState(),
+            state: state,
         )
     }
 
@@ -96,7 +106,7 @@ class GeneratorProcessorTests: BitwardenTestCase { // swiftlint:disable:this typ
                 wordSeparator: "-",
             ),
         )
-        XCTAssertTrue(policyService.applyPasswordGenerationOptionsCalled)
+        XCTAssertTrue(generatorRepository.getEffectivePasswordGenerationOptionsCalled)
         XCTAssertFalse(subject.state.isPolicyInEffect)
     }
 
@@ -143,7 +153,7 @@ class GeneratorProcessorTests: BitwardenTestCase { // swiftlint:disable:this typ
                 wordSeparator: "*",
             ),
         )
-        XCTAssertTrue(policyService.applyPasswordGenerationOptionsCalled)
+        XCTAssertTrue(generatorRepository.getEffectivePasswordGenerationOptionsCalled)
         XCTAssertFalse(subject.state.isPolicyInEffect)
     }
 
@@ -151,26 +161,20 @@ class GeneratorProcessorTests: BitwardenTestCase { // swiftlint:disable:this typ
     /// state based on the options.
     @MainActor
     func test_init_loadsPasswordOptions_withPolicy() {
+        // Policy is applied inside the repository layer; supply the already-merged options and
+        // the isPolicyInEffect flag directly so the processor test stays focused on its own logic.
         generatorRepository.getPasswordGenerationOptionsResult = .success(PasswordGenerationOptions(
-            capitalize: false,
-            length: 10,
-            lowercase: false,
+            capitalize: true,
+            length: 40,
+            lowercase: true,
             minNumber: 5,
-            minSpecial: 1,
-            uppercase: false,
+            minSpecial: 3,
+            number: true,
+            special: true,
+            type: .passphrase,
+            uppercase: true,
         ))
-        policyService.applyPasswordGenerationOptionsResult = true
-        policyService.applyPasswordGenerationOptionsTransform = { options in
-            options.capitalize = true
-            options.length = 40
-            options.lowercase = true
-            options.number = true
-            options.minNumber = 5
-            options.minSpecial = 3
-            options.special = true
-            options.type = .passphrase
-            options.uppercase = true
-        }
+        generatorRepository.getEffectivePasswordGenerationOptionsIsPolicyInEffect = true
 
         setUpSubject()
         waitFor { subject.didLoadGeneratorOptions }
@@ -193,7 +197,7 @@ class GeneratorProcessorTests: BitwardenTestCase { // swiftlint:disable:this typ
                 wordSeparator: "-",
             ),
         )
-        XCTAssertTrue(policyService.applyPasswordGenerationOptionsCalled)
+        XCTAssertTrue(generatorRepository.getEffectivePasswordGenerationOptionsCalled)
         XCTAssertTrue(subject.state.isPolicyInEffect)
     }
 
@@ -281,6 +285,7 @@ class GeneratorProcessorTests: BitwardenTestCase { // swiftlint:disable:this typ
     func test_generateUsername_error() {
         subject.state.generatorType = .username
         subject.state.usernameState.usernameGeneratorType = .plusAddressedEmail
+        subject.state.usernameState.email = "user@bitwarden.com"
 
         struct UsernameGeneratorError: Error, Equatable {}
         generatorRepository.usernameResult = .failure(UsernameGeneratorError())
@@ -289,6 +294,67 @@ class GeneratorProcessorTests: BitwardenTestCase { // swiftlint:disable:this typ
 
         waitFor { !coordinator.errorAlertsShown.isEmpty }
         XCTAssertEqual(coordinator.errorAlertsShown as? [UsernameGeneratorError], [UsernameGeneratorError()])
+    }
+
+    /// `receive(_:)` with `.refreshGeneratedValue` shows a required field alert if a required
+    /// catch-all email field is empty.
+    @MainActor
+    func test_receive_refreshGeneratedValue_username_catchAllMissingDomain() {
+        subject.state.generatorType = .username
+        subject.state.usernameState.usernameGeneratorType = .catchAllEmail
+
+        subject.receive(.refreshGeneratedValue)
+
+        waitFor { !coordinator.alertShown.isEmpty }
+        XCTAssertEqual(coordinator.alertShown, [.validationFieldRequired(fieldName: "Domain name")])
+        XCTAssertEqual(subject.state.generatedValue, "-")
+        XCTAssertNil(generatorRepository.usernameGeneratorRequest)
+    }
+
+    /// `receive(_:)` with `.refreshGeneratedValue` shows a required field alert if a required
+    /// forwarded email field is empty.
+    @MainActor
+    func test_receive_refreshGeneratedValue_username_forwardedEmailMissingAPIKey() {
+        subject.state.generatorType = .username
+        subject.state.usernameState.usernameGeneratorType = .forwardedEmail
+        subject.state.usernameState.forwardedEmailService = .duckDuckGo
+
+        subject.receive(.refreshGeneratedValue)
+
+        waitFor { !coordinator.alertShown.isEmpty }
+        XCTAssertEqual(coordinator.alertShown, [.validationFieldRequired(fieldName: "API key")])
+        XCTAssertEqual(subject.state.generatedValue, "-")
+        XCTAssertNil(generatorRepository.usernameGeneratorRequest)
+    }
+
+    /// `receive(_:)` with `.refreshGeneratedValue` shows a required field alert if the required
+    /// plus-addressed email field is empty.
+    @MainActor
+    func test_receive_refreshGeneratedValue_username_plusAddressedMissingEmail() {
+        subject.state.generatorType = .username
+        subject.state.usernameState.usernameGeneratorType = .plusAddressedEmail
+
+        subject.receive(.refreshGeneratedValue)
+
+        waitFor { !coordinator.alertShown.isEmpty }
+        XCTAssertEqual(coordinator.alertShown, [.validationFieldRequired(fieldName: "Email")])
+        XCTAssertEqual(subject.state.generatedValue, "-")
+        XCTAssertNil(generatorRepository.usernameGeneratorRequest)
+    }
+
+    /// `receive(_:)` with `.usernameGeneratorTypeChanged` doesn't show a required field alert if a
+    /// required field is empty, since the user hasn't had a chance to fill it in yet.
+    @MainActor
+    func test_receive_usernameGeneratorTypeChanged_missingRequiredField_noAlert() {
+        subject.state.generatorType = .username
+        subject.state.usernameState.forwardedEmailService = .duckDuckGo
+
+        subject.receive(.usernameGeneratorTypeChanged(.forwardedEmail))
+
+        waitFor { generatorRepository.usernameGenerationOptions.type == .forwardedEmail }
+        XCTAssertTrue(coordinator.alertShown.isEmpty)
+        XCTAssertEqual(subject.state.generatedValue, "-")
+        XCTAssertNil(generatorRepository.usernameGeneratorRequest)
     }
 
     /// If an error occurs loading the generator options, an alert is shown and a new value isn't generated.
@@ -437,6 +503,26 @@ class GeneratorProcessorTests: BitwardenTestCase { // swiftlint:disable:this typ
         XCTAssertTrue(generatorRepository.getPasswordGenerationOptionsCalled)
     }
 
+    /// `perform(_:)` with `.appeared` doesn't generate a forwarded email alias, since doing so
+    /// creates an alias with the user's forwarding service, and shows the placeholder instead.
+    @MainActor
+    func test_perform_appeared_forwardedEmail_doesNotGenerateValue() async {
+        generatorRepository.getUsernameGenerationOptionsResult = .success(UsernameGenerationOptions(
+            anonAddyApiAccessToken: "TOKEN",
+            anonAddyDomainName: "bitwarden.com",
+            serviceType: .addyIO,
+            type: .forwardedEmail,
+        ))
+        setUpSubject()
+        subject.state.generatorType = .username
+
+        await subject.perform(.appeared)
+
+        XCTAssertEqual(subject.state.usernameState.usernameGeneratorType, .forwardedEmail)
+        XCTAssertNil(generatorRepository.usernameGeneratorRequest)
+        XCTAssertEqual(subject.state.generatedValue, Constants.defaultGeneratedUsername)
+    }
+
     /// `perform(_:)` with `.appeared` logs an error when `loadGeneratorOptions` throws an error.
     @MainActor
     func test_perform_appear_reloadGeneratorOptions_logsError() {
@@ -485,7 +571,7 @@ class GeneratorProcessorTests: BitwardenTestCase { // swiftlint:disable:this typ
         subject.receive(.copyGeneratedValue)
         waitFor { !reviewPromptService.userActions.isEmpty }
 
-        XCTAssertEqual(pasteboardService.copiedString, "PASSWORD")
+        XCTAssertEqual(pasteboardService.copyReceivedString, "PASSWORD")
         XCTAssertEqual(subject.state.toast, Toast(title: Localizations.valueHasBeenCopied(Localizations.password)))
         XCTAssertEqual(reviewPromptService.userActions, [.copiedOrInsertedGeneratedValue])
     }
@@ -500,7 +586,7 @@ class GeneratorProcessorTests: BitwardenTestCase { // swiftlint:disable:this typ
         subject.receive(.copyGeneratedValue)
         waitFor { !reviewPromptService.userActions.isEmpty }
 
-        XCTAssertEqual(pasteboardService.copiedString, "PASSPHRASE")
+        XCTAssertEqual(pasteboardService.copyReceivedString, "PASSPHRASE")
         XCTAssertEqual(subject.state.toast, Toast(title: Localizations.valueHasBeenCopied(Localizations.passphrase)))
         XCTAssertEqual(reviewPromptService.userActions, [.copiedOrInsertedGeneratedValue])
     }
@@ -515,7 +601,7 @@ class GeneratorProcessorTests: BitwardenTestCase { // swiftlint:disable:this typ
         subject.receive(.copyGeneratedValue)
         waitFor { !reviewPromptService.userActions.isEmpty }
 
-        XCTAssertEqual(pasteboardService.copiedString, "USERNAME")
+        XCTAssertEqual(pasteboardService.copyReceivedString, "USERNAME")
         XCTAssertEqual(subject.state.toast, Toast(title: Localizations.valueHasBeenCopied(Localizations.username)))
         XCTAssertEqual(reviewPromptService.userActions, [.copiedOrInsertedGeneratedValue])
     }
@@ -525,6 +611,75 @@ class GeneratorProcessorTests: BitwardenTestCase { // swiftlint:disable:this typ
     func test_receive_dismissPressed() {
         subject.receive(.dismissPressed)
         XCTAssertEqual(coordinator.routes.last, .cancel)
+    }
+
+    /// `perform(_:)` with `.createLoginPressed` doesn't navigate if there's no generated value.
+    @MainActor
+    func test_perform_createLoginPressed_emptyValue() async {
+        subject.state.generatedValue = ""
+
+        await subject.perform(.createLoginPressed)
+
+        XCTAssertTrue(coordinator.routes.isEmpty)
+    }
+
+    /// `perform(_:)` with `.createLoginPressed` navigates to the add login route with the generated
+    /// passphrase prefilled as the password.
+    @MainActor
+    func test_perform_createLoginPressed_passphrase() async {
+        subject.state.generatorType = .passphrase
+        subject.state.generatedValue = "correct-horse-battery"
+
+        await subject.perform(.createLoginPressed)
+
+        XCTAssertEqual(
+            coordinator.routes.last,
+            .addLogin(hasPremium: true, newCipherOptions: NewCipherOptions(password: "correct-horse-battery")),
+        )
+    }
+
+    /// `perform(_:)` with `.createLoginPressed` navigates to the add login route with the generated
+    /// password prefilled and the user's premium status.
+    @MainActor
+    func test_perform_createLoginPressed_password() async {
+        premiumStatusService.doesAccountHavePremiumReturnValue = false
+        subject.state.generatorType = .password
+        subject.state.generatedValue = "password"
+
+        await subject.perform(.createLoginPressed)
+
+        XCTAssertTrue(premiumStatusService.doesAccountHavePremiumCalled)
+        XCTAssertEqual(
+            coordinator.routes.last,
+            .addLogin(hasPremium: false, newCipherOptions: NewCipherOptions(password: "password")),
+        )
+    }
+
+    /// `perform(_:)` with `.createLoginPressed` doesn't navigate if the generated value is the
+    /// placeholder username, e.g. when a forwarded email service isn't configured.
+    @MainActor
+    func test_perform_createLoginPressed_placeholderUsername() async {
+        subject.state.generatorType = .username
+        subject.state.generatedValue = Constants.defaultGeneratedUsername
+
+        await subject.perform(.createLoginPressed)
+
+        XCTAssertTrue(coordinator.routes.isEmpty)
+    }
+
+    /// `perform(_:)` with `.createLoginPressed` navigates to the add login route with the generated
+    /// username prefilled as the username.
+    @MainActor
+    func test_perform_createLoginPressed_username() async {
+        subject.state.generatorType = .username
+        subject.state.generatedValue = "user@bitwarden.com"
+
+        await subject.perform(.createLoginPressed)
+
+        XCTAssertEqual(
+            coordinator.routes.last,
+            .addLogin(hasPremium: true, newCipherOptions: NewCipherOptions(username: "user@bitwarden.com")),
+        )
     }
 
     /// `perform(_:)` with `.dismissNewLoginActionCard` will set `.isLearnGeneratorActionCardEligible` to
@@ -573,6 +728,30 @@ class GeneratorProcessorTests: BitwardenTestCase { // swiftlint:disable:this typ
 
         subject.receive(.emailTypeChanged(.random))
         XCTAssertEqual(subject.state.usernameState.plusAddressedEmailType, .random)
+    }
+
+    /// `receive(_:)` with `.fillGeneratedValue` navigates to the `.complete` route.
+    @MainActor
+    func test_receive_fillGeneratedValue() {
+        subject.state.generatorType = .password
+        subject.state.generatedValue = "password"
+        subject.receive(.fillGeneratedValue)
+        XCTAssertEqual(coordinator.routes.last, .complete(type: .password, value: "password"))
+        waitFor(!reviewPromptService.userActions.isEmpty)
+        XCTAssertEqual(reviewPromptService.userActions, [.copiedOrInsertedGeneratedValue])
+    }
+
+    /// `receive(_:)` with `.fillGeneratedValue` doesn't fill the placeholder username, which is shown
+    /// for a forwarded email until the user generates an alias.
+    @MainActor
+    func test_receive_fillGeneratedValue_placeholderUsername() {
+        subject.state.generatorType = .username
+        subject.state.usernameState.usernameGeneratorType = .forwardedEmail
+        subject.state.generatedValue = Constants.defaultGeneratedUsername
+
+        subject.receive(.fillGeneratedValue)
+
+        XCTAssertTrue(coordinator.routes.isEmpty)
     }
 
     /// `receive(_:)` with `.generatorTypeChanged` updates the state's generator type value.
@@ -720,15 +899,86 @@ class GeneratorProcessorTests: BitwardenTestCase { // swiftlint:disable:this typ
         XCTAssertFalse(generatorRepository.addPasswordHistoryCalled)
     }
 
-    /// `receive(_:)` with `.selectButtonPressed` navigates to the `.complete` route.
+    /// `receive(_:)` with `.refreshGeneratedValue` generates a new forwarded email alias, since the
+    /// user explicitly requested it.
     @MainActor
-    func test_receive_selectButtonPressed() {
-        subject.state.generatorType = .password
-        subject.state.generatedValue = "password"
-        subject.receive(.selectButtonPressed)
-        XCTAssertEqual(coordinator.routes.last, .complete(type: .password, value: "password"))
-        waitFor(!reviewPromptService.userActions.isEmpty)
-        XCTAssertEqual(reviewPromptService.userActions, [.copiedOrInsertedGeneratedValue])
+    func test_receive_refreshGeneratedValue_forwardedEmail() {
+        subject.state.generatorType = .username
+        subject.state.generatedValue = ""
+        subject.state.usernameState.usernameGeneratorType = .forwardedEmail
+        subject.state.usernameState.forwardedEmailService = .addyIO
+        subject.state.usernameState.addyIOAPIAccessToken = "TOKEN"
+        subject.state.usernameState.addyIODomainName = "bitwarden.com"
+
+        subject.receive(.refreshGeneratedValue)
+
+        waitFor { subject.state.generatedValue == "USERNAME" }
+
+        guard case .forwarded = generatorRepository.usernameGeneratorRequest else {
+            XCTFail("Expected a forwarded username generator request.")
+            return
+        }
+        XCTAssertEqual(subject.state.generatedValue, "USERNAME")
+    }
+
+    /// `receive(_:)` keeps showing a generated forwarded email alias when an action that doesn't
+    /// request a new value is received, and when the view appears again, while the username options
+    /// are unchanged. It shows the placeholder once the options change.
+    @MainActor
+    func test_receive_forwardedEmail_keepsGeneratedAliasUntilOptionsChange() {
+        generatorRepository.getUsernameGenerationOptionsResult = .success(UsernameGenerationOptions(
+            anonAddyApiAccessToken: "TOKEN",
+            anonAddyDomainName: "bitwarden.com",
+            serviceType: .addyIO,
+            type: .forwardedEmail,
+        ))
+        setUpSubject()
+        subject.state.generatorType = .username
+        subject.state.generatedValue = ""
+        Task { await subject.perform(.appeared) }
+        waitFor { subject.state.generatedValue == Constants.defaultGeneratedUsername }
+
+        subject.receive(.refreshGeneratedValue)
+        waitFor { subject.state.generatedValue == "USERNAME" }
+        generatorRepository.usernameGeneratorRequest = nil
+
+        // Leaving a text field would otherwise regenerate; the existing alias is shown instead.
+        subject.state.generatedValue = "OTHER"
+        subject.receive(.textFieldFocusChanged(keyPath: nil))
+        waitFor { subject.state.generatedValue == "USERNAME" }
+
+        // Showing or hiding the API key is display-only and doesn't discard the alias.
+        subject.state.usernameState.isAPIKeyVisible.toggle()
+        subject.state.generatedValue = "OTHER"
+        Task { await subject.perform(.appeared) }
+        waitFor { subject.state.generatedValue == "USERNAME" }
+        XCTAssertNil(generatorRepository.usernameGeneratorRequest)
+
+        subject.receive(.usernameForwardedEmailServiceChanged(.duckDuckGo))
+        waitFor { subject.state.generatedValue == Constants.defaultGeneratedUsername }
+        XCTAssertNil(generatorRepository.usernameGeneratorRequest)
+    }
+
+    /// `receive(_:)` with `.generatorTypeChanged` to username doesn't generate a forwarded email
+    /// alias, but still saves the generator options.
+    @MainActor
+    func test_receive_generatorTypeChanged_forwardedEmail_doesNotGenerateValue() {
+        generatorRepository.getUsernameGenerationOptionsResult = .success(UsernameGenerationOptions(
+            anonAddyApiAccessToken: "TOKEN",
+            anonAddyDomainName: "bitwarden.com",
+            serviceType: .addyIO,
+            type: .forwardedEmail,
+        ))
+        setUpSubject()
+        waitFor(subject.didLoadGeneratorOptions)
+        subject.state.generatedValue = "PASSWORD"
+        XCTAssertEqual(subject.state.generatorType, .password)
+
+        subject.receive(.generatorTypeChanged(.username))
+
+        waitFor { generatorRepository.usernameGenerationOptions.type == .forwardedEmail }
+        XCTAssertNil(generatorRepository.usernameGeneratorRequest)
+        XCTAssertEqual(subject.state.generatedValue, Constants.defaultGeneratedUsername)
     }
 
     /// `receive(_:)` with `.showPasswordHistory` asks the coordinator to show the password history.
@@ -951,6 +1201,23 @@ class GeneratorProcessorTests: BitwardenTestCase { // swiftlint:disable:this typ
         XCTAssertEqual(subject.state.usernameState.usernameGeneratorType, .catchAllEmail)
     }
 
+    /// `saveGeneratedValue(_:)` skips adding to password history when `savePasswordHistory` is `false`.
+    @MainActor
+    func test_saveGeneratedValue_skipsHistoryWhenDisabled() async throws {
+        subject = GeneratorProcessor(
+            coordinator: coordinator.asAnyCoordinator(),
+            services: ServiceContainer.withMocks(
+                generatorRepository: generatorRepository,
+                premiumStatusService: premiumStatusService,
+            ),
+            state: GeneratorState(savePasswordHistory: false),
+        )
+
+        try await subject.saveGeneratedValue("test-password")
+
+        XCTAssertFalse(generatorRepository.addPasswordHistoryCalled)
+    }
+
     /// The user's password options are saved when any of the password options are changed.
     @MainActor
     func test_saveGeneratorOptions_password() {
@@ -1152,5 +1419,139 @@ class GeneratorProcessorTests: BitwardenTestCase { // swiftlint:disable:this typ
             keyPath: keyPath,
             title: "a-z",
         )
+    }
+
+    // MARK: Upgraded to Premium Action Card Tests
+
+    /// `perform(.appeared)` sets `shouldShowUpgradedToPremiumActionCard` to `true` when the
+    /// billing service returns `true`.
+    @MainActor
+    func test_perform_appeared_setsShowUpgradedToPremiumActionCard_true() async {
+        billingService.shouldShowUpgradedToPremiumActionCardReturnValue = true
+
+        await subject.perform(.appeared)
+
+        XCTAssertTrue(subject.state.shouldShowUpgradedToPremiumActionCard)
+    }
+
+    /// `perform(.appeared)` sets `shouldShowUpgradedToPremiumActionCard` to `false` when the
+    /// billing service returns `false`.
+    @MainActor
+    func test_perform_appeared_setsShowUpgradedToPremiumActionCard_false() async {
+        billingService.shouldShowUpgradedToPremiumActionCardReturnValue = false
+
+        await subject.perform(.appeared)
+
+        XCTAssertFalse(subject.state.shouldShowUpgradedToPremiumActionCard)
+    }
+
+    /// `perform(.dismissUpgradedToPremiumActionCard)` hides the card and persists the dismissal.
+    @MainActor
+    func test_perform_dismissUpgradedToPremiumActionCard() async {
+        subject.state.shouldShowUpgradedToPremiumActionCard = true
+
+        await subject.perform(.dismissUpgradedToPremiumActionCard)
+
+        XCTAssertFalse(subject.state.shouldShowUpgradedToPremiumActionCard)
+        XCTAssertEqual(billingService.setUpgradedToPremiumActionCardDismissedCallsCount, 1)
+    }
+
+    /// `receive(.learnMoreAboutPremium)` opens the learn more URL, hides the card, and persists
+    /// the dismissal.
+    @MainActor
+    func test_receive_learnMoreAboutPremium() {
+        subject.state.shouldShowUpgradedToPremiumActionCard = true
+        subject.receive(.learnMoreAboutPremium)
+
+        XCTAssertEqual(subject.state.url, ExternalLinksConstants.learnMoreAboutPremium)
+        XCTAssertFalse(subject.state.shouldShowUpgradedToPremiumActionCard)
+        waitFor { billingService.setUpgradedToPremiumActionCardDismissedCallsCount == 1 }
+        XCTAssertEqual(billingService.setUpgradedToPremiumActionCardDismissedCallsCount, 1)
+    }
+
+    /// `receive(.clearUrl)` clears the URL from state.
+    @MainActor
+    func test_receive_clearUrl() {
+        subject.state.url = .example
+        subject.receive(.clearUrl)
+
+        XCTAssertNil(subject.state.url)
+    }
+
+    /// `loadGeneratorOptions` with `forcedPasswordRules` does not set `isPolicyInEffect` when
+    /// no org policy is active — site rules are not org policies.
+    @MainActor
+    func test_loadGeneratorOptions_forcedPasswordRules_doesNotSetIsPolicyInEffect() {
+        generatorRepository.passwordRulesRequestResult = PasswordGeneratorRequest(
+            lowercase: true,
+            uppercase: true,
+            numbers: true,
+            special: true,
+            length: 20,
+            avoidAmbiguous: false,
+            minLowercase: nil,
+            minUppercase: nil,
+            minNumber: nil,
+            minSpecial: 2,
+        )
+        generatorRepository.getEffectivePasswordGenerationOptionsIsPolicyInEffect = false
+
+        var state = GeneratorState()
+        state.forcedPasswordRules = "minlength: 20;"
+        setUpSubject(state: state)
+        waitFor { subject.didLoadGeneratorOptions }
+
+        XCTAssertFalse(subject.state.isPolicyInEffect)
+    }
+
+    /// `loadGeneratorOptions` with `forcedPasswordRules` AND an active org policy correctly
+    /// reflects `isPolicyInEffect = true` from the org policy.
+    @MainActor
+    func test_loadGeneratorOptions_forcedPasswordRulesAndPolicy_setsIsPolicyInEffect() {
+        generatorRepository.getEffectivePasswordGenerationOptionsIsPolicyInEffect = true
+
+        var state = GeneratorState()
+        state.forcedPasswordRules = "minlength: 20;"
+        setUpSubject(state: state)
+        waitFor { subject.didLoadGeneratorOptions }
+
+        XCTAssertTrue(subject.state.isPolicyInEffect)
+    }
+
+    /// After `loadGeneratorOptions` caches a rules constraint, regeneration re-applies its floors
+    /// so a user cannot lower a slider below the site-rule minimum.
+    @MainActor
+    func test_generatePassword_appliesForcedPasswordRulesFloors() throws {
+        generatorRepository.passwordRulesRequestResult = PasswordGeneratorRequest(
+            lowercase: true,
+            uppercase: true,
+            numbers: true,
+            special: true,
+            length: 20,
+            avoidAmbiguous: false,
+            minLowercase: nil,
+            minUppercase: nil,
+            minNumber: nil,
+            minSpecial: 3,
+        )
+
+        var state = GeneratorState()
+        state.forcedPasswordRules = "minlength: 20; required: special;"
+        setUpSubject(state: state)
+        waitFor { subject.didLoadGeneratorOptions }
+
+        // Simulate the user dragging the length slider below the rules minimum.
+        subject.state.passwordState.length = 10
+        subject.state.passwordState.minimumSpecial = 1
+
+        subject.receive(.refreshGeneratedValue)
+        waitFor { generatorRepository.passwordGeneratorRequest != nil }
+
+        // The rules floor for length (20) must be re-enforced.
+        XCTAssertGreaterThanOrEqual(subject.state.passwordState.length, 20)
+        let request = try XCTUnwrap(generatorRepository.passwordGeneratorRequest)
+        XCTAssertGreaterThanOrEqual(Int(request.length), 20)
+        // Special must be enabled and its minimum raised to the rules floor.
+        XCTAssertTrue(subject.state.passwordState.containsSpecial)
     }
 }

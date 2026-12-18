@@ -79,6 +79,21 @@ extension Alert {
         )
     }
 
+    /// An alert notifying the user that account creation is restricted for the current server.
+    ///
+    /// - Parameter serverURL: The base URL of the server, shown in the message body.
+    /// - Returns: An alert notifying the user that account creation is restricted.
+    ///
+    static func registrationDisabled(serverURL: String) -> Alert {
+        Alert(
+            title: Localizations.accountCreationRestricted,
+            message: Localizations.xOnlyAllowsInvitedUsersToCreateAccounts(serverURL),
+            alertActions: [
+                AlertAction(title: Localizations.ok, style: .default),
+            ],
+        )
+    }
+
     /// Display the options to log out of, lock, or remove the selected profile switcher item.
     ///
     /// - Parameters:
@@ -378,7 +393,7 @@ extension Alert {
         Alert(
             title: Localizations.enterPIN,
             message: settingUp
-                ? Localizations.yourPINMustBeAtLeastXCharactersDescriptionLong(Constants.minimumPinLength)
+                ? Localizations.yourPINMustBeAtLeastXDigitsDescriptionLong(Constants.minimumPinLength)
                 : Localizations.verifyPIN,
             alertActions: [
                 AlertAction(
@@ -390,7 +405,12 @@ extension Alert {
                     },
                     shouldEnableAction: { textFields in
                         guard let pin = textFields.first(where: { $0.id == "pin" })?.text else { return false }
-                        return pin.count >= Constants.minimumPinLength
+                        guard pin.count >= Constants.minimumPinLength else { return false }
+                        // Only new PINs must be numeric (ASCII 0-9); existing alphanumeric PINs can still be verified.
+                        guard settingUp else { return true }
+                        return pin.allSatisfy { character in
+                            character.isASCII && character.isNumber
+                        }
                     },
                 ),
                 AlertAction(title: Localizations.cancel, style: .cancel, handler: { _, _ in

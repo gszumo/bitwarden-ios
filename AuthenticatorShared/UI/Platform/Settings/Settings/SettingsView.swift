@@ -94,7 +94,7 @@ struct SettingsView: View {
     private var copyrightNotice: some View {
         Text(store.state.copyrightText)
             .styleGuide(.caption2)
-            .foregroundColor(Color(asset: Asset.Colors.textSecondary))
+            .foregroundColor(SharedAsset.Colors.textSecondary.swiftUIColor)
             .multilineTextAlignment(.center)
             .frame(maxWidth: .infinity)
     }
@@ -120,6 +120,16 @@ struct SettingsView: View {
                 if store.state.shouldShowDefaultSaveOption {
                     defaultSaveOption
                 }
+
+                BitwardenToggle(
+                    Localizations.showNextCode,
+                    isOn: store.bindingAsync(
+                        get: \.showNextTOTPCode,
+                        perform: SettingsEffect.toggleShowNextTOTPCode,
+                    ),
+                )
+                .accessibilityIdentifier("ShowNextCodeSwitch")
+                .accessibilityLabel(Localizations.showNextCode)
             }
         }
     }
@@ -203,7 +213,7 @@ struct SettingsView: View {
                 VStack(alignment: .leading, spacing: 0) {
                     Text(Localizations.syncWithBitwardenApp)
                         .styleGuide(.body)
-                        .foregroundColor(Asset.Colors.textPrimary.swiftUIColor)
+                        .foregroundColor(SharedAsset.Colors.textPrimary.swiftUIColor)
 
                     Text(LocalizedStringKey(
                         Localizations.learnMoreLink(
@@ -211,8 +221,8 @@ struct SettingsView: View {
                         ),
                     ))
                     .styleGuide(.subheadline, weight: .semibold)
-                    .foregroundColor(Asset.Colors.textSecondary.swiftUIColor)
-                    .tint(Asset.Colors.primaryBitwarden.swiftUIColor)
+                    .foregroundColor(SharedAsset.Colors.textSecondary.swiftUIColor)
+                    .tint(SharedAsset.Colors.textInteraction.swiftUIColor)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .multilineTextAlignment(.leading)
@@ -223,7 +233,11 @@ struct SettingsView: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
         }
-        .background(Asset.Colors.backgroundPrimary.swiftUIColor)
+        .accessibilityLinks(
+            in: Localizations.learnMoreLink(ExternalLinksConstants.totpSyncHelp),
+            isDefaultActionEnabled: false,
+        )
+        .background(SharedAsset.Colors.backgroundSecondary.swiftUIColor)
     }
 
     /// The application's color theme picker view.
@@ -289,34 +303,46 @@ struct SettingsView: View {
 // MARK: - Previews
 
 #if DEBUG
-struct SettingsView_Previews: PreviewProvider {
-    static var previews: some View {
-        NavigationView {
-            SettingsView(
-                store: Store(
-                    processor: StateProcessor(
-                        state: SettingsState(
-                            biometricUnlockStatus: .available(
-                                .faceID,
-                                enabled: false,
-                            ),
-                        ),
-                    ),
+#Preview("Default") {
+    NavigationView {
+        SettingsView(
+            store: Store(
+                processor: StateProcessor(
+                    state: SettingsState(),
                 ),
-            )
-        }.previewDisplayName("SettingsView")
+            ),
+        )
+    }
+}
 
-        NavigationView {
-            SettingsView(
-                store: Store(
-                    processor: StateProcessor(
-                        state: SettingsState(
-                            shouldShowDefaultSaveOption: true,
+#Preview("With FaceID Available") {
+    NavigationView {
+        SettingsView(
+            store: Store(
+                processor: StateProcessor(
+                    state: SettingsState(
+                        biometricUnlockStatus: .available(
+                            .faceID,
+                            enabled: false,
                         ),
                     ),
                 ),
-            )
-        }.previewDisplayName("With Default Save Option")
+            ),
+        )
+    }
+}
+
+#Preview("With Default Save Option") {
+    NavigationView {
+        SettingsView(
+            store: Store(
+                processor: StateProcessor(
+                    state: SettingsState(
+                        shouldShowDefaultSaveOption: true,
+                    ),
+                ),
+            ),
+        )
     }
 }
 #endif

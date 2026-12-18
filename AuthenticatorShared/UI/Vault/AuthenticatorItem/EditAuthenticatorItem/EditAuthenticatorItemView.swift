@@ -50,7 +50,7 @@ struct EditAuthenticatorItemView: View {
         }
         .dismissKeyboardImmediately()
         .background(
-            Asset.Colors.backgroundSecondary.swiftUIColor
+            SharedAsset.Colors.backgroundPrimary.swiftUIColor
                 .ignoresSafeArea(),
         )
         .navigationBarTitleDisplayMode(.inline)
@@ -64,8 +64,8 @@ struct EditAuthenticatorItemView: View {
                     get: \.issuer,
                     send: EditAuthenticatorItemAction.issuerChanged,
                 ),
+                accessibilityIdentifier: "EditItemNameField",
             )
-            .accessibilityIdentifier("EditItemNameField")
 
             BitwardenTextField(
                 title: Localizations.key,
@@ -88,9 +88,9 @@ struct EditAuthenticatorItemView: View {
                     get: \.accountName,
                     send: EditAuthenticatorItemAction.accountNameChanged,
                 ),
+                accessibilityIdentifier: "EditItemUsernameField",
             )
             .textFieldConfiguration(.username)
-            .accessibilityIdentifier("EditItemUsernameField")
 
             Toggle(Localizations.favorite, isOn: store.binding(
                 get: \.isFavorited,
@@ -114,7 +114,7 @@ struct EditAuthenticatorItemView: View {
                     .rotationEffect(store.state.isAdvancedExpanded ? Angle(degrees: 180) : .zero)
             }
             .padding(.vertical, 12)
-            .foregroundStyle(Asset.Colors.primaryBitwarden.swiftUIColor)
+            .foregroundStyle(SharedAsset.Colors.textInteraction.swiftUIColor)
         }
         .accessibilityIdentifier("EditShowHideAdvancedButton")
     }
@@ -122,6 +122,7 @@ struct EditAuthenticatorItemView: View {
     @ViewBuilder private var advancedOptions: some View {
         BitwardenMenuField(
             title: Localizations.otpType,
+            accessibilityIdentifier: "OTPTypeDropdown",
             options: TotpTypeOptions.allCases,
             selection: store.binding(
                 get: \.totpType,
@@ -132,6 +133,7 @@ struct EditAuthenticatorItemView: View {
         if store.state.totpType == .totp {
             BitwardenMenuField(
                 title: Localizations.algorithm,
+                accessibilityIdentifier: "AlgorithmDropdown",
                 options: TOTPCryptoHashAlgorithm.allCases,
                 selection: store.binding(
                     get: \.algorithm,
@@ -141,6 +143,7 @@ struct EditAuthenticatorItemView: View {
 
             BitwardenMenuField(
                 title: Localizations.refreshPeriod,
+                accessibilityIdentifier: "RefreshPeriodDropdown",
                 options: TotpPeriodOptions.allCases,
                 selection: store.binding(
                     get: \.period,
@@ -150,7 +153,7 @@ struct EditAuthenticatorItemView: View {
 
             StepperFieldView(
                 field: StepperField<EditAuthenticatorItemState>(
-                    accessibilityId: nil,
+                    accessibilityId: "NumberOfDigitsStepper",
                     keyPath: \.digits,
                     range: 5 ... 10,
                     title: Localizations.numberOfDigits,
@@ -178,115 +181,117 @@ struct EditAuthenticatorItemView: View {
             await store.perform(.deletePressed)
         }
         .accessibilityIdentifier("EditItemDeleteButton")
-        .buttonStyle(.tertiary(isDestructive: true))
+        .buttonStyle(.secondary(isDestructive: true))
     }
 }
 
-// MARK: - EditAuthenticatorItemView_Previews
+// MARK: - Previews
 
 #if DEBUG
-struct EditAuthenticatorItemView_Previews: PreviewProvider {
-    static var previews: some View {
-        NavigationView {
-            EditAuthenticatorItemView(
-                store: Store(
-                    processor: StateProcessor(
-                        state: AuthenticatorItemState(
-                            accountName: "Account",
-                            algorithm: .sha1,
-                            configuration: .existing(
-                                authenticatorItemView: AuthenticatorItemView.fixture(),
+#Preview("Advanced Closed") {
+    NavigationView {
+        EditAuthenticatorItemView(
+            store: Store(
+                processor: StateProcessor(
+                    state: AuthenticatorItemState(
+                        accountName: "Account",
+                        algorithm: .sha1,
+                        configuration: .existing(
+                            authenticatorItemView: AuthenticatorItemView.fixture(),
+                        ),
+                        digits: 6,
+                        id: "1",
+                        isFavorited: false,
+                        issuer: "Issuer",
+                        name: "Example",
+                        period: .thirty,
+                        secret: "example",
+                        totpState: LoginTOTPState(
+                            authKeyModel: TOTPKeyModel(authenticatorKey: "example")!,
+                            codeModel: TOTPCodeModel(
+                                code: "123456",
+                                codeGenerationDate: Date(timeIntervalSinceReferenceDate: 0),
+                                period: 30,
                             ),
-                            digits: 6,
-                            id: "1",
-                            isFavorited: false,
-                            issuer: "Issuer",
-                            name: "Example",
-                            period: .thirty,
-                            secret: "example",
-                            totpState: LoginTOTPState(
-                                authKeyModel: TOTPKeyModel(authenticatorKey: "example")!,
-                                codeModel: TOTPCodeModel(
-                                    code: "123456",
-                                    codeGenerationDate: Date(timeIntervalSinceReferenceDate: 0),
-                                    period: 30,
-                                ),
-                            ),
-                            totpType: .totp,
-                        )
-                        .editState,
-                    ),
+                        ),
+                        totpType: .totp,
+                    )
+                    .editState,
                 ),
-            )
-        }.previewDisplayName("Advanced Closed")
+            ),
+        )
+    }
+}
 
-        NavigationView {
-            EditAuthenticatorItemView(
-                store: Store(
-                    processor: StateProcessor(
-                        state: AuthenticatorItemState(
-                            accountName: "Account",
-                            algorithm: .sha1,
-                            configuration: .existing(
-                                authenticatorItemView: AuthenticatorItemView.fixture(),
+#Preview("Advanced Open, TOTP") {
+    NavigationView {
+        EditAuthenticatorItemView(
+            store: Store(
+                processor: StateProcessor(
+                    state: AuthenticatorItemState(
+                        accountName: "Account",
+                        algorithm: .sha1,
+                        configuration: .existing(
+                            authenticatorItemView: AuthenticatorItemView.fixture(),
+                        ),
+                        digits: 6,
+                        id: "1",
+                        isAdvancedExpanded: true,
+                        isFavorited: false,
+                        issuer: "Issuer",
+                        name: "Example",
+                        period: .thirty,
+                        secret: "example",
+                        totpState: LoginTOTPState(
+                            authKeyModel: TOTPKeyModel(authenticatorKey: "example")!,
+                            codeModel: TOTPCodeModel(
+                                code: "123456",
+                                codeGenerationDate: Date(timeIntervalSinceReferenceDate: 0),
+                                period: 30,
                             ),
-                            digits: 6,
-                            id: "1",
-                            isAdvancedExpanded: true,
-                            isFavorited: false,
-                            issuer: "Issuer",
-                            name: "Example",
-                            period: .thirty,
-                            secret: "example",
-                            totpState: LoginTOTPState(
-                                authKeyModel: TOTPKeyModel(authenticatorKey: "example")!,
-                                codeModel: TOTPCodeModel(
-                                    code: "123456",
-                                    codeGenerationDate: Date(timeIntervalSinceReferenceDate: 0),
-                                    period: 30,
-                                ),
-                            ),
-                            totpType: .totp,
-                        )
-                        .editState,
-                    ),
+                        ),
+                        totpType: .totp,
+                    )
+                    .editState,
                 ),
-            )
-        }.previewDisplayName("Advanced Open, TOTP")
+            ),
+        )
+    }
+}
 
-        NavigationView {
-            EditAuthenticatorItemView(
-                store: Store(
-                    processor: StateProcessor(
-                        state: AuthenticatorItemState(
-                            accountName: "Account",
-                            algorithm: .sha1,
-                            configuration: .existing(
-                                authenticatorItemView: AuthenticatorItemView.fixture(),
+#Preview("Advanced Open, Steam") {
+    NavigationView {
+        EditAuthenticatorItemView(
+            store: Store(
+                processor: StateProcessor(
+                    state: AuthenticatorItemState(
+                        accountName: "Account",
+                        algorithm: .sha1,
+                        configuration: .existing(
+                            authenticatorItemView: AuthenticatorItemView.fixture(),
+                        ),
+                        digits: 6,
+                        id: "1",
+                        isAdvancedExpanded: true,
+                        isFavorited: false,
+                        issuer: "Issuer",
+                        name: "Example",
+                        period: .thirty,
+                        secret: "example",
+                        totpState: LoginTOTPState(
+                            authKeyModel: TOTPKeyModel(authenticatorKey: "example")!,
+                            codeModel: TOTPCodeModel(
+                                code: "123456",
+                                codeGenerationDate: Date(timeIntervalSinceReferenceDate: 0),
+                                period: 30,
                             ),
-                            digits: 6,
-                            id: "1",
-                            isAdvancedExpanded: true,
-                            isFavorited: false,
-                            issuer: "Issuer",
-                            name: "Example",
-                            period: .thirty,
-                            secret: "example",
-                            totpState: LoginTOTPState(
-                                authKeyModel: TOTPKeyModel(authenticatorKey: "example")!,
-                                codeModel: TOTPCodeModel(
-                                    code: "123456",
-                                    codeGenerationDate: Date(timeIntervalSinceReferenceDate: 0),
-                                    period: 30,
-                                ),
-                            ),
-                            totpType: .steam,
-                        )
-                        .editState,
-                    ),
+                        ),
+                        totpType: .steam,
+                    )
+                    .editState,
                 ),
-            )
-        }.previewDisplayName("Advanced Open, Steam")
+            ),
+        )
     }
 }
 #endif

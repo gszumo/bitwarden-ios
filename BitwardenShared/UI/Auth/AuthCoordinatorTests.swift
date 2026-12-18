@@ -88,9 +88,23 @@ class AuthCoordinatorTests: BitwardenTestCase { // swiftlint:disable:this type_b
     func test_didCompleteAuth() {
         subject.didCompleteAuth()
         XCTAssertTrue(authDelegate.didCompleteAuthCalled)
+        XCTAssertNil(authDelegate.didCompleteAuthRehydratableTarget)
+        XCTAssertTrue(stackNavigator.actions.isEmpty)
     }
 
-    /// `navigate(to:)` with `.autofillSetup` pushes the password autofill view onto the navigation stack.
+    /// `didCompleteAuth()` dismisses a presented view and notifies the delegate that auth has
+    /// completed.
+    @MainActor
+    func test_didCompleteAuth_withPresented() {
+        stackNavigator.isPresenting = true
+        subject.didCompleteAuth()
+        XCTAssertTrue(authDelegate.didCompleteAuthCalled)
+        XCTAssertNil(authDelegate.didCompleteAuthRehydratableTarget)
+        XCTAssertEqual(stackNavigator.actions.last?.type, .dismissedWithCompletionHandler)
+    }
+
+    /// `navigate(to:)` with `.autofillSetup` starts the password autofill coordinator and shows the
+    /// password autofill view in the onboarding mode.
     @MainActor
     func test_navigate_autofillSetup() throws {
         subject.navigate(to: .autofillSetup)
@@ -99,6 +113,21 @@ class AuthCoordinatorTests: BitwardenTestCase { // swiftlint:disable:this type_b
         XCTAssertEqual(module.passwordAutoFillCoordinator.routes, [.passwordAutofill(mode: .onboarding)])
         XCTAssertIdentical(module.passwordAutoFillCoordinatorDelegate, subject)
         XCTAssertIdentical(module.passwordAutoFillCoordinatorStackNavigator, stackNavigator)
+        XCTAssertTrue(stackNavigator.actions.isEmpty)
+    }
+
+    /// `navigate(to:)` with `.autofillSetup` dismisses a presented view (e.g. two-step login) before
+    /// showing the password autofill view in the onboarding mode.
+    @MainActor
+    func test_navigate_autofillSetup_withPresented() throws {
+        stackNavigator.isPresenting = true
+
+        subject.navigate(to: .autofillSetup)
+
+        XCTAssertEqual(stackNavigator.actions.map(\.type), [.dismissed])
+        XCTAssertTrue(module.passwordAutoFillCoordinator.isStarted)
+        XCTAssertEqual(module.passwordAutoFillCoordinator.routes, [.passwordAutofill(mode: .onboarding)])
+        XCTAssertFalse(authDelegate.didCompleteAuthCalled)
     }
 
     /// `navigate(to:)` with `.complete` notifies the delegate that auth has completed.
@@ -261,6 +290,38 @@ class AuthCoordinatorTests: BitwardenTestCase { // swiftlint:disable:this type_b
         let lastAction = try XCTUnwrap(stackNavigator.actions.last)
         XCTAssertEqual(lastAction.type, .dismissedWithCompletionHandler)
         XCTAssertTrue(didRun)
+    }
+
+    /// `navigate(to:)` with `.duoAuthenticationFlow` starts a web auth session built for the Duo
+    /// connector and completes with the combined `code|state` token.
+    @MainActor
+    func test_navigate_duoAuthenticationFlow() throws {
+        let delegate = MockDuoAuthenticationFlowDelegate()
+
+        subject.navigate(to: .duoAuthenticationFlow(URL.example), context: delegate)
+
+        let mockSession = try XCTUnwrap(authService.webAuthenticationSession as? MockWebAuthenticationSession)
+        XCTAssertEqual(authService.webAuthenticationSessionCallbackKind, .duo)
+        XCTAssertEqual(authService.webAuthenticationSessionUrl, .example)
+        XCTAssertEqual(mockSession.initUrl, .example)
+        XCTAssertTrue(mockSession.startCalled)
+
+        mockSession.initCompletionHandler(URL(string: "bitwarden://?code=duo_code&state=duo_state"), nil)
+
+        XCTAssertEqual(delegate.didCompleteReceivedCode, "duo_code|duo_state")
+    }
+
+    /// `navigate(to:)` with `.duoAuthenticationFlow` surfaces errors from the web auth session.
+    @MainActor
+    func test_navigate_duoAuthenticationFlow_error() throws {
+        let delegate = MockDuoAuthenticationFlowDelegate()
+
+        subject.navigate(to: .duoAuthenticationFlow(URL.example), context: delegate)
+
+        let mockSession = try XCTUnwrap(authService.webAuthenticationSession as? MockWebAuthenticationSession)
+        mockSession.initCompletionHandler(nil, BitwardenTestError.example)
+
+        XCTAssertEqual(delegate.duoErroredReceivedError as? BitwardenTestError, BitwardenTestError.example)
     }
 
     /// `navigate(to:)` with `.expiredLink` pushes the expired link view onto the stack navigator.
@@ -478,6 +539,28 @@ class AuthCoordinatorTests: BitwardenTestCase { // swiftlint:disable:this type_b
         XCTAssertEqual(action.embedInNavigationController, true)
     }
 
+    /// `navigate(to:)` with `.selfHosted` pre-fills the self-hosted view with the stored URLs when
+    /// the current region is internal, mirroring self-hosted behavior.
+    @MainActor
+    func test_navigate_selfHosted_prefillsURLsForInternalRegion() throws {
+        appSettingsStore.preAuthEnvironmentURLs = EnvironmentURLData(base: URL(string: "https://bitwarden.pw")!)
+        subject.navigate(to: .selfHosted(currentRegion: .internal))
+
+        let view = try XCTUnwrap(stackNavigator.actions.last?.view as? SelfHostedView)
+        XCTAssertEqual(view.store.state.serverUrl, "https://bitwarden.pw")
+    }
+
+    /// `navigate(to:)` with `.selfHosted` pre-fills the self-hosted view with the stored URLs when
+    /// the current region is self-hosted.
+    @MainActor
+    func test_navigate_selfHosted_prefillsURLsForSelfHostedRegion() throws {
+        appSettingsStore.preAuthEnvironmentURLs = EnvironmentURLData(base: URL(string: "https://example.com")!)
+        subject.navigate(to: .selfHosted(currentRegion: .selfHosted))
+
+        let view = try XCTUnwrap(stackNavigator.actions.last?.view as? SelfHostedView)
+        XCTAssertEqual(view.store.state.serverUrl, "https://example.com")
+    }
+
     /// `navigate(to:)` with `.removeMasterPassword` pushes the remove master password view onto the stack navigator.
     @MainActor
     func test_navigate_removeMasterPassword() throws {
@@ -518,6 +601,38 @@ class AuthCoordinatorTests: BitwardenTestCase { // swiftlint:disable:this type_b
         let view = viewController.rootView
         let state = view.store.state
         XCTAssertEqual(state.orgIdentifier, "Bitwarden")
+    }
+
+    /// `navigate(to:)` with `.singleSignOn` starts a web auth session built for the SSO connector and
+    /// completes with the returned code when the callback's state matches.
+    @MainActor
+    func test_navigate_singleSignOn() throws {
+        let delegate = MockSingleSignOnFlowDelegate()
+
+        subject.navigate(to: .singleSignOn(state: "state", url: .example), context: delegate)
+
+        let mockSession = try XCTUnwrap(authService.webAuthenticationSession as? MockWebAuthenticationSession)
+        XCTAssertEqual(authService.webAuthenticationSessionCallbackKind, .singleSignOn)
+        XCTAssertEqual(authService.webAuthenticationSessionUrl, .example)
+        XCTAssertEqual(mockSession.initUrl, .example)
+        XCTAssertTrue(mockSession.startCalled)
+
+        mockSession.initCompletionHandler(URL(string: "bitwarden://sso-callback?state=state&code=super_code"), nil)
+
+        XCTAssertEqual(delegate.singleSignOnCompletedReceivedCode, "super_code")
+    }
+
+    /// `navigate(to:)` with `.singleSignOn` surfaces errors from the web auth session.
+    @MainActor
+    func test_navigate_singleSignOn_error() throws {
+        let delegate = MockSingleSignOnFlowDelegate()
+
+        subject.navigate(to: .singleSignOn(state: "state", url: .example), context: delegate)
+
+        let mockSession = try XCTUnwrap(authService.webAuthenticationSession as? MockWebAuthenticationSession)
+        mockSession.initCompletionHandler(nil, BitwardenTestError.example)
+
+        XCTAssertEqual(delegate.singleSignOnErroredReceivedError as? BitwardenTestError, BitwardenTestError.example)
     }
 
     /// `handleEvent()` with `.switchAccount` with an locked account navigates to vault unlock
@@ -663,17 +778,31 @@ class AuthCoordinatorTests: BitwardenTestCase { // swiftlint:disable:this type_b
     func test_navigate_vaultUnlockSetup_createAccount() throws {
         subject.navigate(to: .vaultUnlockSetup(.createAccount))
 
-        XCTAssertEqual(stackNavigator.actions.last?.type, .replaced)
+        XCTAssertEqual(stackNavigator.actions.map(\.type), [.replaced])
+        XCTAssertTrue(stackNavigator.actions.last?.view is VaultUnlockSetupView)
+    }
+
+    /// `navigate(to:)` with `.vaultUnlockSetup` dismisses a presented view (e.g. two-step login)
+    /// and replaces the navigation stack with vault unlock setup in the create account flow.
+    @MainActor
+    func test_navigate_vaultUnlockSetup_createAccount_withPresented() throws {
+        stackNavigator.isPresenting = true
+
+        subject.navigate(to: .vaultUnlockSetup(.createAccount))
+
+        XCTAssertEqual(stackNavigator.actions.map(\.type), [.dismissed, .replaced])
         XCTAssertTrue(stackNavigator.actions.last?.view is VaultUnlockSetupView)
     }
 
     /// `navigate(to:)` with `.vaultUnlockSetup` pushes the vault unlock setup onto the navigation
-    /// stack in the settings flow.
+    /// stack in the settings flow without dismissing any presented view.
     @MainActor
     func test_navigate_vaultUnlockSetup_settings() throws {
+        stackNavigator.isPresenting = true
+
         subject.navigate(to: .vaultUnlockSetup(.settings))
 
-        XCTAssertEqual(stackNavigator.actions.last?.type, .pushed)
+        XCTAssertEqual(stackNavigator.actions.map(\.type), [.pushed])
         XCTAssertTrue(stackNavigator.actions.last?.view is UIHostingController<VaultUnlockSetupView>)
     }
 

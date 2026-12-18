@@ -10,11 +10,13 @@ final class GeneratorProcessor: StateProcessor<GeneratorState, GeneratorAction, 
 
     // MARK: Types
 
-    typealias Services = HasConfigService
+    typealias Services = HasBillingService
+        & HasConfigService
         & HasErrorReporter
         & HasGeneratorRepository
         & HasPasteboardService
         & HasPolicyService
+        & HasPremiumStatusService
         & HasReviewPromptService
         & HasStateService
 
@@ -24,7 +26,10 @@ final class GeneratorProcessor: StateProcessor<GeneratorState, GeneratorAction, 
     enum GenerateValueBehavior {
         /// A new value should be generated and saved to the user's password history based on the
         /// `shouldSave` associated value (saving the value only applies to generated passwords).
-        case generateNewValue(shouldSave: Bool)
+        /// The `isUserInitiated` associated value is `true` only when the user explicitly asked for
+        /// a new value, such as by tapping the regenerate button. Generation that happens in response
+        /// to other changes, like editing a field or changing a setting, passes `false`.
+        case generateNewValue(isUserInitiated: Bool, shouldSave: Bool)
 
         /// The existing generated value should be saved without generating a new value. This is
         /// used to generate a new value as the length slider changes, but only save the last
@@ -40,8 +45,23 @@ final class GeneratorProcessor: StateProcessor<GeneratorState, GeneratorAction, 
     /// A flag set once the initial generator options have been loaded.
     private(set) var didLoadGeneratorOptions = false
 
+    /// Whether the generator is set to generate a forwarded email alias. Generating one creates an
+    /// alias with the user's forwarding service, so it's only done when the user requests it.
+    private var isForwardedEmailUsernameGenerator: Bool {
+        state.generatorType == .username && state.usernameState.usernameGeneratorType == .forwardedEmail
+    }
+
+    /// The most recently generated forwarded email alias and the username options it was generated
+    /// with. It's shown again instead of the placeholder while those options are unchanged, since the
+    /// alias already exists with the user's forwarding service.
+    private var lastForwardedEmailAlias: (value: String, usernameState: GeneratorState.UsernameState)?
+
     /// The key path of the currently focused text field.
     private var focusedKeyPath: KeyPath<GeneratorState, String>?
+
+    /// The parsed password rules constraint from `state.forcedPasswordRules`, cached after load so
+    /// it can be re-applied as floors on every generation without re-parsing the rules string.
+    private var forcedPasswordRulesConstraint: PasswordGeneratorRequest?
 
     /// Whether the slider is currently in editing mode.
     private var isEditingSlider = false
@@ -84,11 +104,22 @@ final class GeneratorProcessor: StateProcessor<GeneratorState, GeneratorAction, 
         switch effect {
         case .appeared:
             await reloadGeneratorOptions()
-            await generateValue(shouldSavePassword: true)
+            if isForwardedEmailUsernameGenerator {
+                showLastForwardedEmailAliasOrPlaceholder()
+            } else {
+                await generateValue(isUserInitiated: false, shouldSavePassword: true)
+            }
             await checkLearnGeneratorActionCardEligibility()
+            state.shouldShowUpgradedToPremiumActionCard = await services.billingService
+                .shouldShowUpgradedToPremiumActionCard()
+        case .createLoginPressed:
+            await createLogin()
         case .dismissLearnGeneratorActionCard:
             await services.stateService.setLearnGeneratorActionCardStatus(.complete)
             state.isLearnGeneratorActionCardEligible = false
+        case .dismissUpgradedToPremiumActionCard:
+            state.shouldShowUpgradedToPremiumActionCard = false
+            await services.billingService.setUpgradedToPremiumActionCardDismissed()
         case .showLearnGeneratorGuidedTour:
             state.generatorType = .password
             await services.stateService.setLearnGeneratorActionCardStatus(.complete)
@@ -99,10 +130,12 @@ final class GeneratorProcessor: StateProcessor<GeneratorState, GeneratorAction, 
 
     override func receive(_ action: GeneratorAction) { // swiftlint:disable:this function_body_length
         var generateValueBehavior: GenerateValueBehavior? = action.shouldGenerateNewValue
-            ? .generateNewValue(shouldSave: true)
+            ? .generateNewValue(isUserInitiated: false, shouldSave: true)
             : nil
 
         switch action {
+        case .clearUrl:
+            state.url = nil
         case .copyGeneratedValue:
             services.pasteboardService.copy(state.generatedValue)
             state.showCopiedValueToast()
@@ -113,12 +146,8 @@ final class GeneratorProcessor: StateProcessor<GeneratorState, GeneratorAction, 
             coordinator.navigate(to: .cancel)
         case let .emailTypeChanged(emailType):
             state.usernameState.updateEmailType(emailType)
-        case let .generatorTypeChanged(generatorType):
-            state.generatorType = generatorType
-        case .refreshGeneratedValue:
-            // Generating a new value happens below.
-            break
-        case .selectButtonPressed:
+        case .fillGeneratedValue:
+            guard state.hasGeneratedValue else { break }
             coordinator.navigate(
                 to: .complete(
                     type: state.generatorType,
@@ -128,6 +157,12 @@ final class GeneratorProcessor: StateProcessor<GeneratorState, GeneratorAction, 
             Task {
                 await services.reviewPromptService.trackUserAction(.copiedOrInsertedGeneratedValue)
             }
+        case let .generatorTypeChanged(generatorType):
+            state.generatorType = generatorType
+        case .refreshGeneratedValue:
+            // Generating a new value happens below. Only alert about empty required fields when
+            // the user explicitly asked for a new value.
+            generateValueBehavior = .generateNewValue(isUserInitiated: true, shouldSave: true)
         case .showPasswordHistory:
             coordinator.navigate(to: .generatorHistory)
         case let .sliderEditingChanged(_, isEditing):
@@ -143,7 +178,7 @@ final class GeneratorProcessor: StateProcessor<GeneratorState, GeneratorAction, 
             }
             state[keyPath: field.keyPath] = value
             if isEditingSlider {
-                generateValueBehavior = .generateNewValue(shouldSave: false)
+                generateValueBehavior = .generateNewValue(isUserInitiated: false, shouldSave: false)
             }
         case let .stepperValueChanged(field, value):
             state[keyPath: field.keyPath] = value
@@ -164,7 +199,9 @@ final class GeneratorProcessor: StateProcessor<GeneratorState, GeneratorAction, 
 
             if let focusedKeyPath {
                 let shouldGenerateNewValue = state.shouldGenerateNewValueOnTextValueChanged(keyPath: focusedKeyPath)
-                generateValueBehavior = shouldGenerateNewValue ? .generateNewValue(shouldSave: true) : nil
+                generateValueBehavior = shouldGenerateNewValue
+                    ? .generateNewValue(isUserInitiated: false, shouldSave: true)
+                    : nil
             }
         case let .toastShown(newValue):
             state.toast = newValue
@@ -176,14 +213,25 @@ final class GeneratorProcessor: StateProcessor<GeneratorState, GeneratorAction, 
             state.usernameState.usernameGeneratorType = usernameGeneratorType
         case let .guidedTourViewAction(action):
             state.guidedTourViewState.updateStateForGuidedTourViewAction(action)
+        case .learnMoreAboutPremium:
+            state.url = ExternalLinksConstants.learnMoreAboutPremium
+            state.shouldShowUpgradedToPremiumActionCard = false
+            Task { await services.billingService.setUpgradedToPremiumActionCardDismissed() }
         }
 
         if let generateValueBehavior {
             generateValueTask?.cancel()
             generateValueTask = Task {
                 switch generateValueBehavior {
-                case let .generateNewValue(shouldSave):
-                    await generateValue(shouldSavePassword: shouldSave)
+                case let .generateNewValue(isUserInitiated, shouldSave):
+                    if isForwardedEmailUsernameGenerator, !isUserInitiated {
+                        showLastForwardedEmailAliasOrPlaceholder()
+                    } else {
+                        await generateValue(
+                            isUserInitiated: isUserInitiated,
+                            shouldSavePassword: shouldSave,
+                        )
+                    }
                 case .saveExistingValue:
                     await saveExistingGeneratedValue()
                 }
@@ -199,6 +247,21 @@ final class GeneratorProcessor: StateProcessor<GeneratorState, GeneratorAction, 
     private func checkLearnGeneratorActionCardEligibility() async {
         state.isLearnGeneratorActionCardEligible = await services.stateService
             .getLearnGeneratorActionCardStatus() == .incomplete
+    }
+
+    /// Navigates to the add login screen, prefilled with the generated value.
+    ///
+    private func createLogin() async {
+        guard state.hasGeneratedValue else { return }
+
+        let newCipherOptions = switch state.generatorType {
+        case .passphrase, .password:
+            NewCipherOptions(password: state.generatedValue)
+        case .username:
+            NewCipherOptions(username: state.generatedValue)
+        }
+        let hasPremium = await services.premiumStatusService.doesActiveAccountHavePremium()
+        coordinator.navigate(to: .addLogin(hasPremium: hasPremium, newCipherOptions: newCipherOptions))
     }
 
     /// Generate a new passphrase.
@@ -242,10 +305,16 @@ final class GeneratorProcessor: StateProcessor<GeneratorState, GeneratorAction, 
 
     /// Generate a new username.
     ///
-    func generateUsername() async {
+    /// - Parameter isUserInitiated: Whether the user explicitly asked for a new username. If so,
+    ///     an alert naming the first empty required field is shown when a username can't be generated.
+    ///
+    func generateUsername(isUserInitiated: Bool = false) async {
         state.generatedValue = Constants.defaultGeneratedUsername
         do {
             guard let usernameGeneratorRequest = try state.usernameState.usernameGeneratorRequest() else {
+                if isUserInitiated, let fieldName = state.usernameState.missingRequiredFieldName {
+                    coordinator.showAlert(.validationFieldRequired(fieldName: fieldName))
+                }
                 return
             }
 
@@ -264,10 +333,13 @@ final class GeneratorProcessor: StateProcessor<GeneratorState, GeneratorAction, 
 
     /// Generates a new value based on the current settings.
     ///
-    /// - Parameter shouldSavePassword: Whether a generated password should be saved. This is
+    /// - Parameters:
+    ///   - isUserInitiated: Whether the user explicitly asked for a new value. This is used to
+    ///     decide whether to alert about an empty required username field.
+    ///   - shouldSavePassword: Whether a generated password should be saved. This is
     ///     ignored if not generating a password.
     ///
-    func generateValue(shouldSavePassword: Bool) async {
+    func generateValue(isUserInitiated: Bool, shouldSavePassword: Bool) async {
         do {
             // Wait for the generator options to finish loading before generating a value.
             try await loadGeneratorOptionsTask?.value
@@ -291,7 +363,7 @@ final class GeneratorProcessor: StateProcessor<GeneratorState, GeneratorAction, 
                     await generateUsername()
                 }
             case .username:
-                await generateUsername()
+                await generateUsername(isUserInitiated: isUserInitiated)
             }
         } catch {
             services.errorReporter.log(error: error)
@@ -302,10 +374,12 @@ final class GeneratorProcessor: StateProcessor<GeneratorState, GeneratorAction, 
     /// Fetches the user's saved generator options and updates the state with the previous selections.
     ///
     func loadGeneratorOptions() async throws {
-        var passwordOptions = try await services.generatorRepository.getPasswordGenerationOptions()
-        state.isPolicyInEffect = try await services.policyService.applyPasswordGenerationPolicy(
-            options: &passwordOptions,
-        )
+        let (passwordOptions, isPolicyInEffect) = try await services.generatorRepository
+            .getEffectivePasswordGenerationOptions(rules: state.forcedPasswordRules)
+        if let rules = state.forcedPasswordRules {
+            forcedPasswordRulesConstraint = await services.generatorRepository.passwordRulesRequest(rules: rules)
+        }
+        state.isPolicyInEffect = isPolicyInEffect
         state.setGeneratorType(passwordGeneratorType: passwordOptions.type)
         state.passwordState.update(with: passwordOptions)
 
@@ -345,6 +419,7 @@ final class GeneratorProcessor: StateProcessor<GeneratorState, GeneratorAction, 
     /// - Parameter value: The generated value to save to the user's password history.
     ///
     func saveGeneratedValue(_ value: String) async throws {
+        guard state.savePasswordHistory else { return }
         try await services.generatorRepository.addPasswordHistory(
             PasswordHistoryView(
                 password: value,
@@ -380,8 +455,35 @@ final class GeneratorProcessor: StateProcessor<GeneratorState, GeneratorAction, 
     ///
     func setGeneratedValue(_ value: String, shouldSavePassword: Bool = true) async throws {
         state.generatedValue = value
+        if isForwardedEmailUsernameGenerator {
+            lastForwardedEmailAlias = (value, aliasOptions(state.usernameState))
+        }
         if state.generatorType != .username, shouldSavePassword {
             try await saveGeneratedValue(value)
+        }
+    }
+
+    /// Returns the username options that a forwarded email alias depends on, ignoring display-only
+    /// state such as whether the API key is visible.
+    ///
+    /// - Parameter usernameState: The current username state.
+    /// - Returns: The username state with display-only values reset.
+    ///
+    private func aliasOptions(_ usernameState: GeneratorState.UsernameState) -> GeneratorState.UsernameState {
+        var options = usernameState
+        options.isAPIKeyVisible = false
+        return options
+    }
+
+    /// Shows the last generated forwarded email alias if it was generated with the current username
+    /// options, otherwise shows the placeholder, without generating a new alias.
+    ///
+    private func showLastForwardedEmailAliasOrPlaceholder() {
+        if let lastForwardedEmailAlias,
+           lastForwardedEmailAlias.usernameState == aliasOptions(state.usernameState) {
+            state.generatedValue = lastForwardedEmailAlias.value
+        } else {
+            state.generatedValue = Constants.defaultGeneratedUsername
         }
     }
 
@@ -396,6 +498,13 @@ final class GeneratorProcessor: StateProcessor<GeneratorState, GeneratorAction, 
         var passwordOptions = state.passwordState.passwordGenerationOptions(generatorType: state.generatorType)
         state.isPolicyInEffect = await (try? services.policyService
             .applyPasswordGenerationPolicy(options: &passwordOptions)) ?? false
+
+        if let rulesConstraint = forcedPasswordRulesConstraint {
+            passwordOptions.type = .password
+            passwordOptions.overridePasswordType = false
+            passwordOptions.apply(rulesConstraint)
+        }
+
         state.setGeneratorType(passwordGeneratorType: passwordOptions.type)
         state.passwordState.update(with: passwordOptions)
 

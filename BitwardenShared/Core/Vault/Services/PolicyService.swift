@@ -33,17 +33,19 @@ protocol PolicyService: AnyObject {
     ///
     func getOrganizationIdsForRestricItemTypesPolicy() async -> [String]
 
+    /// Returns the organization user notification banner data if the feature flag is enabled and the
+    /// policy applies to the active user, or `nil` otherwise.
+    ///
+    /// - Returns: The `OrganizationUserNotificationBannerData` for the earliest-revision policy that
+    ///   applies to the user, or `nil` if none applies or the policy has no `description` field.
+    ///
+    func getOrganizationUserNotificationBannerData() async -> OrganizationUserNotificationBannerData?
+
     /// Get the restricted types based on the organization's policies.
     ///
     /// - Returns: An array of restricted `CipherType`s.
     ///
     func getRestrictedItemCipherTypes() async -> [CipherType]
-
-    /// Returns whether the send hide email option is disabled because of a policy.
-    ///
-    /// - Returns: Whether the send hide email option is disabled.
-    ///
-    func isSendHideEmailDisabledByPolicy() async -> Bool
 
     /// Gets the organization ID with the earliest revision date that is applying a policy to the active user.
     ///
@@ -51,6 +53,12 @@ protocol PolicyService: AnyObject {
     /// - Returns: The organization ID with the earliest revision date applying the policy, or `nil` if none.
     ///
     func getEarliestOrganizationApplyingPolicy(_ policyType: PolicyType) async -> String?
+
+    /// Returns the Send restrictions enforced by policy for the active user.
+    ///
+    /// - Returns: A `SendPolicyOptions` describing the Send restrictions that apply to the user.
+    ///
+    func getSendPolicyOptions() async -> SendPolicyOptions
 
     /// Gets the organizations IDs that are applying the policy to the active user.
     ///
@@ -66,10 +74,19 @@ protocol PolicyService: AnyObject {
     ///
     func policyAppliesToUser(_ policyType: PolicyType) async -> Bool
 
+    /// Determines whether a policy applies to a specific user.
+    ///
+    /// - Parameters:
+    ///   - policyType: The policy to check.
+    ///   - userId: The user ID of the user to check the policy for.
+    /// - Returns: Whether the policy applies to the user.
+    ///
+    func policyAppliesToUser(_ policyType: PolicyType, userId: String) async -> Bool
+
     /// Replaces the list of policies for the user.
     ///
     /// - Parameters:
-    ///   - domains: The list of policies.
+    ///   - policies: The list of policies.
     ///   - userId: The user ID associated with the policies.
     ///
     func replacePolicies(_ policies: [PolicyResponseModel], userId: String) async throws
@@ -83,8 +100,14 @@ protocol PolicyService: AnyObject {
 actor DefaultPolicyService: PolicyService {
     // MARK: Properties
 
+    /// The service that handles common client functionality such as encryption and decryption.
+    let clientService: ClientService
+
     /// The service to get server-specified configuration.
     let configService: ConfigService
+
+    /// The service used by the application to report non-fatal errors.
+    let errorReporter: ErrorReporter
 
     /// The data store for managing the persisted policies for the user.
     let policyDataStore: PolicyDataStore
@@ -103,18 +126,25 @@ actor DefaultPolicyService: PolicyService {
     /// Initialize a `DefaultPolicyService`.
     ///
     /// - Parameters:
+    ///   - clientService: The service that handles common client functionality such as encryption
+    ///     and decryption.
     ///   - configService: The service to get server-specified configuration.
+    ///   - errorReporter: The service used by the application to report non-fatal errors.
     ///   - organizationService: The service for managing the organizations for the user.
     ///   - policyDataStore: The data store for managing the persisted policies for the user.
     ///   - stateService: The service used by the application to manage account state.
     ///
     init(
+        clientService: ClientService,
         configService: ConfigService,
+        errorReporter: ErrorReporter,
         organizationService: OrganizationService,
         policyDataStore: PolicyDataStore,
         stateService: StateService,
     ) {
+        self.clientService = clientService
         self.configService = configService
+        self.errorReporter = errorReporter
         self.organizationService = organizationService
         self.policyDataStore = policyDataStore
         self.stateService = stateService
@@ -122,75 +152,96 @@ actor DefaultPolicyService: PolicyService {
 
     // MARK: Private
 
-    /// Determines whether an organization is exempt from a specific policy.
-    ///
-    /// - Parameters:
-    ///   - organization: The organization used to determine if it is exempt.
-    ///   - policyType: The policy to check.
-    /// - Returns: Whether the organization is exempt from the policy.
-    ///
-    private func isOrganization(_ organization: Organization, exemptFrom policyType: PolicyType) -> Bool {
-        if policyType == .passwordGenerator
-            || policyType == .removeUnlockWithPin
-            || policyType == .restrictItemTypes {
-            return false
-        }
-
-        if policyType == .maximumVaultTimeout {
-            return organization.type == .owner
-        }
-
-        return organization.isExemptFromPolicies
-    }
-
-    /// Determines whether a policy applies to the active user.
+    /// Determines whether a policy applies to a user.
     ///
     /// - Parameters:
     ///   - policyType: The policy to check.
+    ///   - userId: The user ID of the user to check the policy for. Defaults to the active user if `nil`.
     ///   - filter: An optional filter to apply to the list of policies.
     /// - Returns: Whether the policy applies to the user.
     ///
-    private func policyAppliesToUser(_ policyType: PolicyType, filter: ((Policy) -> Bool)? = nil) async -> Bool {
-        await !policiesApplyingToUser(policyType, filter: filter).isEmpty
+    private func policyAppliesToUser(
+        _ policyType: PolicyType,
+        userId: String? = nil,
+        filter: ((Policy) -> Bool)? = nil,
+    ) async -> Bool {
+        await !policiesApplyingToUser(policyType, userId: userId, filter: filter).isEmpty
     }
 
-    /// The list of policies for a policy type that apply to the active user.
+    /// The list of policies for a policy type that apply to a user.
+    ///
+    /// Evaluation is delegated to the Bitwarden SDK via `PoliciesClient.filterByType`.
     ///
     /// - Parameters:
     ///   - policyType: The policy to check.
-    ///   - filter: An optional filter to apply to the list of policies.
+    ///   - userId: The user ID of the user to check the policy for. Defaults to the active user if `nil`.
+    ///   - filter: An optional filter to apply to the list of policies before SDK evaluation.
     /// - Returns: The list of policies that apply to the user.
     ///
-    private func policiesApplyingToUser(_ policyType: PolicyType, filter: ((Policy) -> Bool)? = nil) async -> [Policy] {
-        guard let userId = try? await stateService.getActiveAccountId(),
-              let policies = try? await policiesForUser(userId: userId, type: policyType, filter: filter),
-              let organizations = try? await organizationService.fetchAllOrganizations()
+    private func policiesApplyingToUser(
+        _ policyType: PolicyType,
+        userId: String? = nil,
+        filter: ((Policy) -> Bool)? = nil,
+    ) async -> [Policy] {
+        guard let userId = try? await stateService.getAccountIdOrActiveId(userId: userId),
+              let organizations = try? await organizationService.fetchAllOrganizations(userId: userId)
         else {
             return []
         }
 
-        // The policy applies even if the organization is disabled, uses policies, has the policy enabled,
-        // and the user is not exempt from policies.
-        return policies.filter { policy in
-            guard let organization = organizations.first(where: { $0.id == policy.organizationId })
-            else { return false }
-            return (organization.status == .accepted || organization.status == .confirmed) &&
-                organization.usePolicies &&
-                !isOrganization(organization, exemptFrom: policyType)
+        do {
+            return try await sdkFilterPolicies(
+                organizations: organizations,
+                policyType: policyType,
+                userId: userId,
+                filter: filter,
+            )
+        } catch {
+            errorReporter.log(error: error)
+            return []
         }
     }
 
-    /// Returns the list of policies that are assigned to the user.
+    /// Delegates policy filtering to the Bitwarden SDK.
+    ///
+    /// - Parameters:
+    ///   - organizations: All organizations for the active user.
+    ///   - policyType: The policy type being evaluated.
+    ///   - userId: The active user's ID.
+    ///   - filter: An optional filter to apply to the list of policies before SDK evaluation.
+    /// - Returns: The policies that the SDK determines apply to the user.
+    ///
+    private func sdkFilterPolicies(
+        organizations: [Organization],
+        policyType: PolicyType,
+        userId: String,
+        filter: ((Policy) -> Bool)? = nil,
+    ) async throws -> [Policy] {
+        let policies = try await policiesForUser(userId: userId, filter: filter)
+        let sdkPolicies = policies.map { BitwardenSdk.Policy($0) }
+        guard !sdkPolicies.isEmpty else {
+            return []
+        }
+
+        let filtered = try await clientService.policies(for: userId)
+            .filterByType(
+                policies: sdkPolicies,
+                organizationUserPolicyContexts: organizations.map { BitwardenSdk.OrganizationUserPolicyContext($0) },
+                policyType: BitwardenSdk.PolicyType(policyType),
+            )
+
+        return filtered.map { BitwardenShared.Policy($0) }
+    }
+
+    /// Returns all policies for the user, using an in-memory cache.
     ///
     /// - Parameters:
     ///   - userId: The user ID of the user.
-    ///   - type: The type of policies to return.
     ///   - filter: An optional filter to apply to the list of policies.
-    /// - Returns: The list of the user's policies.
+    /// - Returns: All of the user's policies with the filter applied, if any.
     ///
     private func policiesForUser(
         userId: String,
-        type: PolicyType,
         filter: ((Policy) -> Bool)? = nil,
     ) async throws -> [Policy] {
         let policies: [Policy]
@@ -201,9 +252,7 @@ actor DefaultPolicyService: PolicyService {
             policiesByUserId[userId] = policies
         }
 
-        return policies.filter { policy in
-            policy.enabled && policy.type == type && filter?(policy) ?? true
-        }
+        return filter.map { policies.filter($0) } ?? policies
     }
 }
 
@@ -310,6 +359,25 @@ extension DefaultPolicyService {
         return SessionTimeoutPolicy(timeoutAction: timeoutAction, timeoutType: timeoutType, timeoutValue: timeoutValue)
     }
 
+    func getOrganizationUserNotificationBannerData() async -> OrganizationUserNotificationBannerData? {
+        guard await configService.getFeatureFlag(.organizationUserNotificationBanner) else { return nil }
+
+        let policies = await policiesApplyingToUser(.organizationUserNotification)
+
+        guard let policy = policies.policyWithEarliestRevisionDate,
+              let description = policy[.description]?.stringValue
+        else { return nil }
+
+        return OrganizationUserNotificationBannerData(
+            buttonText: policy[.buttonText]?.stringValue,
+            description: description,
+            headerText: policy[.header]?.stringValue,
+            organizationId: policy.organizationId,
+            revisionDate: policy.revisionDate,
+            showAfterEveryLogin: policy[.showAfterEveryLogin]?.boolValue ?? false,
+        )
+    }
+
     func getMasterPasswordPolicyOptions() async throws -> MasterPasswordPolicyOptions? {
         let policies = await policiesApplyingToUser(.masterPassword) { $0.data != nil }
         guard !policies.isEmpty else { return nil }
@@ -384,17 +452,22 @@ extension DefaultPolicyService {
 
     func getEarliestOrganizationApplyingPolicy(_ policyType: PolicyType) async -> String? {
         let policies = await policiesApplyingToUser(policyType, filter: nil)
-        return policies
-            .min(by: { lhs, rhs in
-                (lhs.revisionDate ?? .distantFuture) < (rhs.revisionDate ?? .distantFuture)
-            })?
-            .organizationId
+        return policies.policyWithEarliestRevisionDate?.organizationId
     }
 
-    func isSendHideEmailDisabledByPolicy() async -> Bool {
-        await policyAppliesToUser(.sendOptions) { policy in
-            policy[.disableHideEmail]?.boolValue == true
+    func getSendPolicyOptions() async -> SendPolicyOptions {
+        guard await configService.getFeatureFlag(.sendControls) else {
+            return await SendPolicyOptions(
+                enforcedAccessType: nil,
+                isHideEmailDisabled: policyAppliesToUser(.sendOptions) { policy in
+                    policy[.disableHideEmail]?.boolValue == true
+                },
+                isSendDisabled: policyAppliesToUser(.disableSend),
+            )
         }
+
+        let policies = await policiesApplyingToUser(.sendControls)
+        return SendPolicyOptions(sendControlsPolicies: policies)
     }
 
     func organizationsApplyingPolicyToUser(_ policyType: PolicyType) async -> [String] {
@@ -403,11 +476,18 @@ extension DefaultPolicyService {
     }
 
     func policyAppliesToUser(_ policyType: PolicyType) async -> Bool {
-        await policyAppliesToUser(policyType, filter: nil)
+        await policyAppliesToUser(policyType, userId: nil, filter: nil)
+    }
+
+    func policyAppliesToUser(_ policyType: PolicyType, userId: String) async -> Bool {
+        await policyAppliesToUser(policyType, userId: userId, filter: nil)
     }
 
     func replacePolicies(_ policies: [PolicyResponseModel], userId: String) async throws {
-        policiesByUserId[userId] = policies.map(Policy.init)
+        // Policies that this version of the app can't use are skipped and reported. All of the
+        // response models are still persisted with their original raw type, so they resolve once
+        // the app supports the type.
+        policiesByUserId[userId] = policies.compactMap(reportingErrorsTo: errorReporter, Policy.init(responseModel:))
         try await policyDataStore.replacePolicies(policies, userId: userId)
     }
 }

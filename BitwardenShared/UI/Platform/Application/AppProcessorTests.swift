@@ -3,6 +3,7 @@ import AuthenticatorBridgeKit
 import BitwardenKit
 import BitwardenKitMocks
 import BitwardenResources
+import Combine
 import Foundation
 import TestHelpers
 import XCTest
@@ -15,6 +16,7 @@ import XCTest
 class AppProcessorTests: BitwardenTestCase { // swiftlint:disable:this type_body_length
     // MARK: Properties
 
+    var acquireCookiesSubject: CurrentValueSubject<String?, Never>!
     var appIntentMediator: MockAppIntentMediator!
     var appModule: MockAppModule!
     var authRepository: MockAuthRepository!
@@ -28,6 +30,7 @@ class AppProcessorTests: BitwardenTestCase { // swiftlint:disable:this type_body
     var errorReporter: MockErrorReporter!
     var fido2UserInterfaceHelper: MockFido2UserInterfaceHelper!
     var eventService: MockEventService!
+    var generatorRepository: MockGeneratorRepository!
     var migrationService: MockMigrationService!
     var notificationCenterService: MockNotificationCenterService!
     var notificationService: MockNotificationService!
@@ -45,12 +48,16 @@ class AppProcessorTests: BitwardenTestCase { // swiftlint:disable:this type_body
     var didEnterBackgroundCalled = 0
     var willEnterForegroundCalled = 0
 
+    /// The suite name of the `UserDefaults` that isolates the debug launch arguments from the host.
+    let debugUserDefaultsSuiteName = "AppProcessorTests"
+
     // MARK: Setup & Teardown
 
     override func setUp() { // swiftlint:disable:this function_body_length
         super.setUp()
 
         router = MockRouter(routeForEvent: { _ in .landing })
+        acquireCookiesSubject = CurrentValueSubject<String?, Never>(nil)
         appIntentMediator = MockAppIntentMediator()
         appModule = MockAppModule()
         authRepository = MockAuthRepository()
@@ -62,10 +69,11 @@ class AppProcessorTests: BitwardenTestCase { // swiftlint:disable:this type_body
         coordinator = MockCoordinator()
         appModule.authRouter = router
         appModule.appCoordinator = coordinator
-        environmentService = MockEnvironmentService()
+        environmentService = MockEnvironmentService.withDefaults()
         errorReporter = MockErrorReporter()
         fido2UserInterfaceHelper = MockFido2UserInterfaceHelper()
         eventService = MockEventService()
+        generatorRepository = MockGeneratorRepository()
         migrationService = MockMigrationService()
         notificationCenterService = MockNotificationCenterService()
         notificationService = MockNotificationService()
@@ -77,6 +85,9 @@ class AppProcessorTests: BitwardenTestCase { // swiftlint:disable:this type_body
         timeProvider = MockTimeProvider(.currentTime)
         vaultRepository = MockVaultRepository()
         vaultTimeoutService = MockVaultTimeoutService()
+
+        serverCommunicationConfigAPIService.acquireCookiesPublisherReturnValue =
+            acquireCookiesSubject.eraseToAnyPublisher()
 
         subject = AppProcessor(
             appIntentMediator: appIntentMediator,
@@ -94,6 +105,7 @@ class AppProcessorTests: BitwardenTestCase { // swiftlint:disable:this type_body
                 errorReporter: errorReporter,
                 eventService: eventService,
                 fido2UserInterfaceHelper: fido2UserInterfaceHelper,
+                generatorRepository: generatorRepository,
                 migrationService: migrationService,
                 notificationService: notificationService,
                 pendingAppIntentActionMediator: pendingAppIntentActionMediator,
@@ -107,11 +119,23 @@ class AppProcessorTests: BitwardenTestCase { // swiftlint:disable:this type_body
             ),
         )
         subject.coordinator = coordinator.asAnyCoordinator()
+
+        #if DEBUG
+        // Isolate the debug environment override from the developer's machine, so tests don't read
+        // `~/.bitwarden/debug-environment.json` or launch arguments from the host.
+        subject.debugHostHomeDirectory = nil
+        if let userDefaults = UserDefaults(suiteName: debugUserDefaultsSuiteName) {
+            subject.debugUserDefaults = userDefaults
+        }
+        #endif
     }
 
     override func tearDown() {
         super.tearDown()
 
+        UserDefaults.standard.removePersistentDomain(forName: debugUserDefaultsSuiteName)
+
+        acquireCookiesSubject = nil
         appModule = nil
         authRepository = nil
         autofillCredentialService = nil
@@ -123,6 +147,7 @@ class AppProcessorTests: BitwardenTestCase { // swiftlint:disable:this type_body
         errorReporter = nil
         fido2UserInterfaceHelper = nil
         eventService = nil
+        generatorRepository = nil
         migrationService = nil
         notificationCenterService = nil
         notificationService = nil
@@ -898,38 +923,6 @@ class AppProcessorTests: BitwardenTestCase { // swiftlint:disable:this type_body
         XCTAssertEqual(coordinator.routes, [])
     }
 
-    /// `openUrl(_:)` with a premium checkout success URL calls `billingService.premiumStatusChanged()`.
-    @MainActor
-    func test_openUrl_premiumCheckoutResult_success() async throws {
-        let url = try XCTUnwrap(URL(string: "bitwarden://premium-checkout-result?result=success"))
-
-        await subject.openUrl(url)
-
-        XCTAssertEqual(billingService.premiumStatusChangedCallsCount, 1)
-    }
-
-    /// `openUrl(_:)` with a premium checkout canceled URL calls `premiumCheckoutCanceled()`.
-    @MainActor
-    func test_openUrl_premiumCheckoutResult_canceled() async throws {
-        let url = try XCTUnwrap(URL(string: "bitwarden://premium-checkout-result?result=canceled"))
-
-        await subject.openUrl(url)
-
-        XCTAssertEqual(billingService.premiumCheckoutCanceledCallsCount, 1)
-        XCTAssertEqual(billingService.premiumStatusChangedCallsCount, 0)
-    }
-
-    /// `openUrl(_:)` with a non-premium-checkout URL is not handled by `handlePremiumCheckoutResult`.
-    @MainActor
-    func test_openUrl_premiumCheckoutResult_unrelatedUrl() async throws {
-        let url = try XCTUnwrap(URL(string: "bitwarden://other-path"))
-
-        await subject.openUrl(url)
-
-        XCTAssertEqual(billingService.premiumStatusChangedCallsCount, 0)
-        XCTAssertEqual(billingService.premiumCheckoutCanceledCallsCount, 0)
-    }
-
     /// `provideCredential(for:)` returns the credential with the specified identifier.
     func test_provideCredential() async throws {
         let credential = ASPasswordCredential(user: "user@bitwarden.com", password: "password123")
@@ -966,6 +959,185 @@ class AppProcessorTests: BitwardenTestCase { // swiftlint:disable:this type_body
 
         await assertAsyncThrows(error: ASExtensionError(.userInteractionRequired)) {
             _ = try await subject.provideOTPCredential(for: "1")
+        }
+    }
+
+    /// `registerExistingPasswordCredential(username:password:uri:)` returns `true` and adds the
+    /// existing login's identities to the identity store when an identical login exists.
+    @available(iOS 26.2, *)
+    func test_registerExistingPasswordCredential_existingLogin() async {
+        vaultRepository.existingLoginResult = .fixture(id: "existing-cipher-id")
+
+        let result = await subject.registerExistingPasswordCredential(
+            username: "user",
+            password: "pass",
+            uri: "https://example.com",
+        )
+
+        XCTAssertTrue(result)
+        XCTAssertEqual(vaultRepository.existingLoginUri, "https://example.com")
+        XCTAssertEqual(vaultRepository.existingLoginUsername, "user")
+        XCTAssertEqual(vaultRepository.existingLoginPassword, "pass")
+        XCTAssertEqual(autofillCredentialService.upsertCredentialsInStoreCipherIds, ["existing-cipher-id"])
+    }
+
+    /// `registerExistingPasswordCredential(username:password:uri:)` returns `false` without updating
+    /// the identity store when no identical login exists.
+    @available(iOS 26.2, *)
+    func test_registerExistingPasswordCredential_noExistingLogin() async {
+        vaultRepository.existingLoginResult = nil
+
+        let result = await subject.registerExistingPasswordCredential(
+            username: "user",
+            password: "pass",
+            uri: "https://example.com",
+        )
+
+        XCTAssertFalse(result)
+        XCTAssertTrue(autofillCredentialService.upsertCredentialsInStoreCipherIds.isEmpty)
+    }
+
+    /// `savePasswordCredential(username:password:uri:name:)` saves a new login cipher.
+    @available(iOS 26.2, *)
+    func test_savePasswordCredential() async throws {
+        vaultRepository.addCipherResult = .success(.fixture(id: "new-cipher-id"))
+
+        try await subject.savePasswordCredential(
+            username: "user@example.com",
+            password: "password1234",
+            uri: "https://example.com",
+            name: "example.com",
+        )
+
+        XCTAssertTrue(authRepository.unlockVaultWithNeverlockKeyCalled)
+        XCTAssertEqual(vaultRepository.addCipherCiphers.count, 1)
+        let cipher = try XCTUnwrap(vaultRepository.addCipherCiphers.first)
+        XCTAssertEqual(cipher.login?.username, "user@example.com")
+        XCTAssertEqual(cipher.login?.password, "password1234")
+        XCTAssertEqual(cipher.login?.uris?.first?.uri, "https://example.com")
+        XCTAssertEqual(cipher.name, "example.com")
+        XCTAssertEqual(vaultRepository.existingLoginUri, "https://example.com")
+        XCTAssertEqual(vaultRepository.existingLoginUsername, "user@example.com")
+        XCTAssertEqual(vaultRepository.existingLoginPassword, "password1234")
+        XCTAssertEqual(autofillCredentialService.upsertCredentialsInStoreCipherIds, ["new-cipher-id"])
+    }
+
+    /// `savePasswordCredential(username:password:uri:name:)` doesn't add a login or update the
+    /// identity store when adding the cipher fails.
+    @available(iOS 26.2, *)
+    func test_savePasswordCredential_addCipherError() async throws {
+        vaultRepository.addCipherResult = .failure(BitwardenTestError.example)
+
+        await assertAsyncThrows(error: BitwardenTestError.example) {
+            try await subject.savePasswordCredential(
+                username: "user",
+                password: "pass",
+                uri: "https://example.com",
+                name: nil,
+            )
+        }
+        XCTAssertTrue(autofillCredentialService.upsertCredentialsInStoreCipherIds.isEmpty)
+    }
+
+    /// `savePasswordCredential(username:password:uri:name:)` reuses an identical existing login
+    /// instead of adding a duplicate, and adds its identities to the identity store.
+    @available(iOS 26.2, *)
+    func test_savePasswordCredential_existingLogin() async throws {
+        vaultRepository.existingLoginResult = .fixture(id: "existing-cipher-id")
+
+        try await subject.savePasswordCredential(
+            username: "user",
+            password: "pass",
+            uri: "https://example.com",
+            name: nil,
+        )
+
+        XCTAssertTrue(vaultRepository.addCipherCiphers.isEmpty)
+        XCTAssertEqual(autofillCredentialService.upsertCredentialsInStoreCipherIds, ["existing-cipher-id"])
+    }
+
+    /// `savePasswordCredential(username:password:uri:name:)` doesn't return until the added login's
+    /// identities are in the identity store, since the extension completes the save request as soon
+    /// as it returns.
+    @available(iOS 26.2, *)
+    @MainActor
+    func test_savePasswordCredential_waitsForUpsert() async throws {
+        vaultRepository.addCipherResult = .success(.fixture(id: "new-cipher-id"))
+        autofillCredentialService.upsertCredentialsInStoreSuspends = true
+
+        var didReturn = false
+        let task = Task {
+            try await subject.savePasswordCredential(
+                username: "user",
+                password: "pass",
+                uri: "https://example.com",
+                name: nil,
+            )
+            didReturn = true
+        }
+
+        try await waitForAsync { [weak self] in
+            self?.autofillCredentialService.upsertCredentialsInStoreContinuation != nil
+        }
+        XCTAssertFalse(didReturn)
+
+        autofillCredentialService.resumeUpsertCredentialsInStore()
+        try await task.value
+
+        XCTAssertTrue(didReturn)
+        XCTAssertEqual(autofillCredentialService.upsertCredentialsInStoreCipherIds, ["new-cipher-id"])
+    }
+
+    /// `savePasswordCredential(username:password:uri:name:)` derives the cipher name from the URI host
+    /// when name is nil.
+    @available(iOS 26.2, *)
+    func test_savePasswordCredential_nilName_derivesFromHost() async throws {
+        try await subject.savePasswordCredential(
+            username: "user",
+            password: "pass",
+            uri: "https://github.com",
+            name: nil,
+        )
+
+        let cipher = try XCTUnwrap(vaultRepository.addCipherCiphers.first)
+        XCTAssertEqual(cipher.name, "github.com")
+    }
+
+    /// `savePasswordCredential(username:password:uri:name:)` throws when vault unlock fails.
+    @available(iOS 26.2, *)
+    func test_savePasswordCredential_unlockError() async throws {
+        authRepository.unlockVaultWithNeverlockResult = .failure(BitwardenTestError.example)
+
+        await assertAsyncThrows(error: BitwardenTestError.example) {
+            try await subject.savePasswordCredential(
+                username: "user",
+                password: "pass",
+                uri: "https://example.com",
+                name: nil,
+            )
+        }
+        XCTAssertTrue(vaultRepository.addCipherCiphers.isEmpty)
+    }
+
+    /// `generatePasswordCredential(request:)` generates and returns a password.
+    @available(iOS 26.2, *)
+    func test_generatePasswordCredential() async throws {
+        generatorRepository.passwordResult = .success("generated-password")
+
+        let result = try await subject.generatePasswordCredential(request: MockGeneratePasswordRequestProxy())
+
+        XCTAssertFalse(authRepository.unlockVaultWithNeverlockKeyCalled)
+        XCTAssertNotNil(generatorRepository.passwordGeneratorRequest)
+        XCTAssertEqual(result, "generated-password")
+    }
+
+    /// `generatePasswordCredential(request:)` throws when the generator fails.
+    @available(iOS 26.2, *)
+    func test_generatePasswordCredential_generatorError() async throws {
+        generatorRepository.passwordResult = .failure(BitwardenTestError.example)
+
+        await assertAsyncThrows(error: BitwardenTestError.example) {
+            _ = try await subject.generatePasswordCredential(request: MockGeneratePasswordRequestProxy())
         }
     }
 
@@ -1223,7 +1395,7 @@ class AppProcessorTests: BitwardenTestCase { // swiftlint:disable:this type_body
         let rootNavigator = MockRootNavigator()
         await subject.start(appContext: .mainApp, navigator: rootNavigator, window: nil)
 
-        serverCommunicationConfigAPIService.acquireCookiesSubject.send("https://example.com")
+        acquireCookiesSubject.send("https://example.com")
 
         try await waitForAsync { [weak self] in
             self?.coordinator.routes.contains(.syncWithBrowser(vaultUrl: "https://example.com")) == true
@@ -1239,7 +1411,7 @@ class AppProcessorTests: BitwardenTestCase { // swiftlint:disable:this type_body
         let rootNavigator = MockRootNavigator()
         await subject.start(appContext: .mainApp, navigator: rootNavigator, window: nil)
 
-        serverCommunicationConfigAPIService.acquireCookiesSubject.send(nil)
+        acquireCookiesSubject.send(nil)
 
         XCTAssertFalse(coordinator.routes.contains(.syncWithBrowser(vaultUrl: "https://example.com")))
     }
@@ -1317,34 +1489,24 @@ class AppProcessorTests: BitwardenTestCase { // swiftlint:disable:this type_body
     /// for the first time and `.removeUnlockWithPin` policy is enabled.
     func test_onFetchSyncSucceeded_clearPins() async throws {
         await stateService.addAccount(.fixture())
-        stateService.pinProtectedUserKeyValue["1"] = "pin"
-        stateService.encryptedPinByUserId["1"] = "encPin"
-        stateService.accountVolatileData["1"] = AccountVolatileData(pinProtectedUserKey: "pin")
         stateService.hasPerformedSyncAfterLogin["1"] = false
         policyService.policyAppliesToUserResult[.removeUnlockWithPin] = true
 
         await subject.onFetchSyncSucceeded(userId: "1")
 
-        XCTAssertNil(stateService.pinProtectedUserKeyValue["1"])
-        XCTAssertNil(stateService.encryptedPinByUserId["1"])
-        XCTAssertNil(stateService.accountVolatileData["1"])
+        XCTAssertTrue(authRepository.clearPinsCalled)
     }
 
     /// `onFetchSyncSucceeded(userId:)` doesn't clear the unlock user pins when it has performed sync after login
     /// for the first time and `.removeUnlockWithPin` policy is disabled.
     func test_onFetchSyncSucceeded_doesNotClearPinsWhenRemoveUnlockWithPinPolicyDisabled() async throws {
         await stateService.addAccount(.fixture())
-        stateService.pinProtectedUserKeyValue["1"] = "pin"
-        stateService.encryptedPinByUserId["1"] = "encPin"
-        stateService.accountVolatileData["1"] = AccountVolatileData(pinProtectedUserKey: "pin")
         stateService.hasPerformedSyncAfterLogin["1"] = false
         policyService.policyAppliesToUserResult[.removeUnlockWithPin] = false
 
         await subject.onFetchSyncSucceeded(userId: "1")
 
-        XCTAssertNotNil(stateService.pinProtectedUserKeyValue["1"])
-        XCTAssertNotNil(stateService.encryptedPinByUserId["1"])
-        XCTAssertNotNil(stateService.accountVolatileData["1"])
+        XCTAssertFalse(authRepository.clearPinsCalled)
         XCTAssertTrue(stateService.hasPerformedSyncAfterLogin["1"] == true)
     }
 
@@ -1352,68 +1514,86 @@ class AppProcessorTests: BitwardenTestCase { // swiftlint:disable:this type_body
     /// performed sync after login.
     func test_onFetchSyncSucceeded_doesNotClearPinsWhenNotFirstTimeSyncAfterLogin() async throws {
         await stateService.addAccount(.fixture())
-        stateService.pinProtectedUserKeyValue["1"] = "pin"
-        stateService.encryptedPinByUserId["1"] = "encPin"
-        stateService.accountVolatileData["1"] = AccountVolatileData(pinProtectedUserKey: "pin")
         stateService.hasPerformedSyncAfterLogin["1"] = true
 
         await subject.onFetchSyncSucceeded(userId: "1")
 
         XCTAssertTrue(policyService.policyAppliesToUserPolicies.isEmpty)
-        XCTAssertNotNil(stateService.pinProtectedUserKeyValue["1"])
-        XCTAssertNotNil(stateService.encryptedPinByUserId["1"])
-        XCTAssertNotNil(stateService.accountVolatileData["1"])
+        XCTAssertFalse(authRepository.clearPinsCalled)
     }
 
     /// `onFetchSyncSucceeded(userId:)` doesn't do anything when `getHasPerformedSyncAfterLogin(userId:)` throws.
     func test_onFetchSyncSucceeded_getHasPerformedSyncAfterLoginThrows() async throws {
-        stateService.pinProtectedUserKeyValue["1"] = "pin"
-        stateService.encryptedPinByUserId["1"] = "encPin"
-        stateService.accountVolatileData["1"] = AccountVolatileData(pinProtectedUserKey: "pin")
         stateService.getHasPerformedSyncAfterLoginError = BitwardenTestError.example
 
         await subject.onFetchSyncSucceeded(userId: "1")
 
         XCTAssertTrue(policyService.policyAppliesToUserPolicies.isEmpty)
-        XCTAssertNotNil(stateService.pinProtectedUserKeyValue["1"])
-        XCTAssertNotNil(stateService.encryptedPinByUserId["1"])
-        XCTAssertNotNil(stateService.accountVolatileData["1"])
+        XCTAssertFalse(authRepository.clearPinsCalled)
         XCTAssertEqual(errorReporter.errors as? [BitwardenTestError], [.example])
+    }
+
+    /// `onFetchSyncSucceeded(userId:)` triggers a subscription status refresh on every sync.
+    func test_onFetchSyncSucceeded_refreshesSubscriptionStatus() async {
+        await subject.onFetchSyncSucceeded(userId: "1")
+
+        XCTAssertTrue(billingService.refreshSubscriptionStatusCalled)
     }
 
     /// `onFetchSyncSucceeded(userId:)` doesn't do anything when
     /// `setHasPerformedSyncAfterLogin(hasBeenPerformed:, userId:)` throws.
     func test_onFetchSyncSucceeded_setHasPerformedSyncAfterLoginThrows() async throws {
-        stateService.pinProtectedUserKeyValue["1"] = "pin"
-        stateService.encryptedPinByUserId["1"] = "encPin"
-        stateService.accountVolatileData["1"] = AccountVolatileData(pinProtectedUserKey: "pin")
         stateService.setHasPerformedSyncAfterLoginError = BitwardenTestError.example
 
         await subject.onFetchSyncSucceeded(userId: "1")
 
         XCTAssertTrue(policyService.policyAppliesToUserPolicies.isEmpty)
-        XCTAssertNotNil(stateService.pinProtectedUserKeyValue["1"])
-        XCTAssertNotNil(stateService.encryptedPinByUserId["1"])
-        XCTAssertNotNil(stateService.accountVolatileData["1"])
+        XCTAssertFalse(authRepository.clearPinsCalled)
         XCTAssertEqual(errorReporter.errors as? [BitwardenTestError], [.example])
     }
 
-    /// `onFetchSyncSucceeded(userId:)` doesn't clear pins when
-    /// `clearPins(userId:)` throws.
+    /// `onFetchSyncSucceeded(userId:)` logs the error when `clearPins()` throws.
     func test_onFetchSyncSucceeded_clearPinsThrows() async throws {
-        stateService.pinProtectedUserKeyValue["1"] = "pin"
-        stateService.encryptedPinByUserId["1"] = "encPin"
-        stateService.accountVolatileData["1"] = AccountVolatileData(pinProtectedUserKey: "pin")
         stateService.hasPerformedSyncAfterLogin["1"] = false
         policyService.policyAppliesToUserResult[.removeUnlockWithPin] = true
-        stateService.activeAccount = nil
+        authRepository.clearPinsResult = .failure(BitwardenTestError.example)
 
         await subject.onFetchSyncSucceeded(userId: "1")
 
-        XCTAssertNotNil(stateService.pinProtectedUserKeyValue["1"])
-        XCTAssertNotNil(stateService.encryptedPinByUserId["1"])
-        XCTAssertNotNil(stateService.accountVolatileData["1"])
-        XCTAssertEqual(errorReporter.errors as? [StateServiceError], [.noActiveAccount])
+        XCTAssertTrue(authRepository.clearPinsCalled)
+        XCTAssertEqual(errorReporter.errors as? [BitwardenTestError], [.example])
+    }
+
+    /// `onFetchSyncSucceeded(userId:)` completes a pending Premium upgrade for the account that
+    /// synced, on every sync — so an upgrade the checkout's own sync didn't confirm still clears
+    /// once a later sync reports it.
+    func test_onFetchSyncSucceeded_completesPendingPremiumUpgrade() async {
+        await subject.onFetchSyncSucceeded(userId: "1")
+
+        XCTAssertTrue(billingService.completeUpgradeIfPendingCalled)
+        XCTAssertEqual(billingService.completeUpgradeIfPendingReceivedUserId, "1")
+    }
+
+    /// `onFetchSyncSucceeded(userId:)` completes a pending Premium upgrade even on a repeat sync,
+    /// after the once-per-login work below it has been skipped.
+    func test_onFetchSyncSucceeded_completesPendingPremiumUpgradeOnRepeatSync() async {
+        stateService.hasPerformedSyncAfterLogin["1"] = true
+
+        await subject.onFetchSyncSucceeded(userId: "1")
+
+        XCTAssertTrue(billingService.completeUpgradeIfPendingCalled)
+        XCTAssertEqual(billingService.completeUpgradeIfPendingReceivedUserId, "1")
+    }
+
+    /// `onFetchSyncSucceeded(userId:)` runs out-of-band upgrade detection for the account that synced, even on
+    /// a repeat sync.
+    func test_onFetchSyncSucceeded_detectsOutOfBandUpgradeOnRepeatSync() async {
+        stateService.hasPerformedSyncAfterLogin["1"] = true
+
+        await subject.onFetchSyncSucceeded(userId: "1")
+
+        XCTAssertTrue(billingService.detectOutOfBandUpgradeCalled)
+        XCTAssertEqual(billingService.detectOutOfBandUpgradeReceivedUserId, "1")
     }
 
     /// `removeMasterPassword(organizationName:)` notifies the coordinator to show the remove
@@ -1564,9 +1744,167 @@ class AppProcessorTests: BitwardenTestCase { // swiftlint:disable:this type_body
     @MainActor
     func test_prepareEnvironmentConfig() async throws {
         await subject.prepareEnvironmentConfig()
-        XCTAssertTrue(environmentService.didLoadURLsForActiveAccount)
+        XCTAssertTrue(environmentService.loadURLsForActiveAccountCalled)
         XCTAssertTrue(configService.configMocker.called)
     }
+
+    #if DEBUG
+    /// `prepareEnvironmentConfig()` applies the debug environment override using the injected debug
+    /// inputs instead of the host's.
+    @MainActor
+    func test_prepareEnvironmentConfig_debugEnvironmentOverride() async {
+        subject.debugUserDefaults.set(
+            "https://vault.example.com",
+            forKey: Constants.DebugLaunchArguments.preAuthEnvironmentBaseURL,
+        )
+
+        await subject.prepareEnvironmentConfig()
+
+        XCTAssertEqual(
+            environmentService.setPreAuthURLsReceivedUrls,
+            EnvironmentURLData(base: URL(string: "https://vault.example.com")),
+        )
+    }
+
+    /// `applyDebugEnvironmentOverride(userDefaults:hostHomeDirectory:)` sets the pre-auth URLs from the
+    /// launch argument.
+    @MainActor
+    func test_applyDebugEnvironmentOverride() async throws {
+        let userDefaults = try XCTUnwrap(UserDefaults(suiteName: #function))
+        defer { userDefaults.removePersistentDomain(forName: #function) }
+        userDefaults.set("https://vault.example.com", forKey: Constants.DebugLaunchArguments.preAuthEnvironmentBaseURL)
+
+        await subject.applyDebugEnvironmentOverride(userDefaults: userDefaults, hostHomeDirectory: nil)
+
+        XCTAssertEqual(
+            environmentService.setPreAuthURLsReceivedUrls,
+            EnvironmentURLData(base: URL(string: "https://vault.example.com")),
+        )
+    }
+
+    /// `applyDebugEnvironmentOverride(userDefaults:hostHomeDirectory:)` sets all the pre-auth URLs
+    /// from the JSON file, taking precedence over the base URL launch argument.
+    @MainActor
+    func test_applyDebugEnvironmentOverride_file() async throws {
+        let userDefaults = try XCTUnwrap(UserDefaults(suiteName: #function))
+        defer { userDefaults.removePersistentDomain(forName: #function) }
+        userDefaults.set(
+            "https://ignored.example.com",
+            forKey: Constants.DebugLaunchArguments.preAuthEnvironmentBaseURL,
+        )
+
+        let homeDirectory = try writeDebugEnvironmentFile(
+            """
+            {
+              "base": "https://vault.example.com",
+              "api": "https://api.example.com",
+              "identity": "https://identity.example.com",
+              "icons": "https://icons.example.com",
+              "notifications": "https://notifications.example.com",
+              "events": "https://events.example.com",
+              "webVault": "https://web.example.com"
+            }
+            """,
+        )
+        defer { try? FileManager.default.removeItem(at: homeDirectory) }
+
+        await subject.applyDebugEnvironmentOverride(userDefaults: userDefaults, hostHomeDirectory: homeDirectory)
+
+        XCTAssertEqual(
+            environmentService.setPreAuthURLsReceivedUrls,
+            EnvironmentURLData(
+                api: URL(string: "https://api.example.com"),
+                base: URL(string: "https://vault.example.com"),
+                events: URL(string: "https://events.example.com"),
+                icons: URL(string: "https://icons.example.com"),
+                identity: URL(string: "https://identity.example.com"),
+                notifications: URL(string: "https://notifications.example.com"),
+                webVault: URL(string: "https://web.example.com"),
+            ),
+        )
+    }
+
+    /// `applyDebugEnvironmentOverride(userDefaults:hostHomeDirectory:)` falls back to the base URL
+    /// launch argument if the JSON file is invalid.
+    @MainActor
+    func test_applyDebugEnvironmentOverride_invalidFile() async throws {
+        let userDefaults = try XCTUnwrap(UserDefaults(suiteName: #function))
+        defer { userDefaults.removePersistentDomain(forName: #function) }
+        userDefaults.set("https://vault.example.com", forKey: Constants.DebugLaunchArguments.preAuthEnvironmentBaseURL)
+
+        let homeDirectory = try writeDebugEnvironmentFile("not json")
+        defer { try? FileManager.default.removeItem(at: homeDirectory) }
+
+        await subject.applyDebugEnvironmentOverride(userDefaults: userDefaults, hostHomeDirectory: homeDirectory)
+
+        XCTAssertEqual(
+            environmentService.setPreAuthURLsReceivedUrls,
+            EnvironmentURLData(base: URL(string: "https://vault.example.com")),
+        )
+        XCTAssertEqual(errorReporter.errors.count, 1)
+    }
+
+    /// `applyDebugEnvironmentOverride(userDefaults:hostHomeDirectory:)` falls back to the base URL
+    /// launch argument if the JSON file doesn't exist.
+    @MainActor
+    func test_applyDebugEnvironmentOverride_missingFile() async throws {
+        let userDefaults = try XCTUnwrap(UserDefaults(suiteName: #function))
+        defer { userDefaults.removePersistentDomain(forName: #function) }
+        userDefaults.set("https://vault.example.com", forKey: Constants.DebugLaunchArguments.preAuthEnvironmentBaseURL)
+
+        let homeDirectory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+
+        await subject.applyDebugEnvironmentOverride(userDefaults: userDefaults, hostHomeDirectory: homeDirectory)
+
+        XCTAssertEqual(
+            environmentService.setPreAuthURLsReceivedUrls,
+            EnvironmentURLData(base: URL(string: "https://vault.example.com")),
+        )
+    }
+
+    /// `applyDebugEnvironmentOverride(userDefaults:hostHomeDirectory:)` does nothing if the launch argument
+    /// isn't present.
+    @MainActor
+    func test_applyDebugEnvironmentOverride_noArgument() async throws {
+        let userDefaults = try XCTUnwrap(UserDefaults(suiteName: #function))
+        defer { userDefaults.removePersistentDomain(forName: #function) }
+
+        await subject.applyDebugEnvironmentOverride(userDefaults: userDefaults, hostHomeDirectory: nil)
+
+        XCTAssertNil(environmentService.setPreAuthURLsReceivedUrls)
+    }
+
+    /// `applyDebugEnvironmentOverride(userDefaults:hostHomeDirectory:)` ignores a value that isn't a valid
+    /// URL.
+    @MainActor
+    func test_applyDebugEnvironmentOverride_invalidURL() async throws {
+        let userDefaults = try XCTUnwrap(UserDefaults(suiteName: #function))
+        defer { userDefaults.removePersistentDomain(forName: #function) }
+        userDefaults.set("not a url", forKey: Constants.DebugLaunchArguments.preAuthEnvironmentBaseURL)
+
+        await subject.applyDebugEnvironmentOverride(userDefaults: userDefaults, hostHomeDirectory: nil)
+
+        XCTAssertNil(environmentService.setPreAuthURLsReceivedUrls)
+    }
+
+    /// Writes the contents to the debug environment file inside a new temporary home directory.
+    ///
+    /// - Parameter contents: The contents of the file.
+    /// - Returns: The temporary home directory, which the caller is responsible for removing.
+    ///
+    private func writeDebugEnvironmentFile(_ contents: String) throws -> URL {
+        let homeDirectory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let fileURL = homeDirectory.appendingPathComponent(
+            Constants.DebugLaunchArguments.preAuthEnvironmentFileRelativePath,
+        )
+        try FileManager.default.createDirectory(
+            at: fileURL.deletingLastPathComponent(),
+            withIntermediateDirectories: true,
+        )
+        try Data(contents.utf8).write(to: fileURL)
+        return homeDirectory
+    }
+    #endif
 
     // MARK: - MigrateVaultToMyItems Tests
 

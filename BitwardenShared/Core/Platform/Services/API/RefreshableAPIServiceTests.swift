@@ -23,7 +23,8 @@ class RefreshableAPIServiceTests: BitwardenTestCase {
         subject = APIService(
             accountTokenProvider: accountTokenProvider,
             activeAccountStateProvider: MockStateService(),
-            environmentService: MockEnvironmentService(),
+            appIDService: AppIDService(appIDSettingsStore: MockAppIDSettingsStore()),
+            environmentService: MockEnvironmentService.withDefaults(),
             errorReporter: MockErrorReporter(),
             flightRecorder: MockFlightRecorder(),
             serverCommunicationConfigClientSingleton: { MockServerCommunicationConfigClientSingleton() },

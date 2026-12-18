@@ -4,7 +4,7 @@ import Foundation
 /// A protocol for a service that handles auth tasks. This is similar to `AuthClientProtocol` but
 /// returns protocols so they can be mocked for testing.
 ///
-public protocol AuthClientService: AnyObject, Sendable {
+public protocol AuthClientService: AnyObject, Sendable { // sourcery: AutoMockable
     /// Approve an auth request.
     ///
     func approveAuthRequest(publicKey: String) throws -> UnsignedSharedKey
@@ -12,6 +12,10 @@ public protocol AuthClientService: AnyObject, Sendable {
     /// Hash the user password.
     ///
     func hashPassword(email: String, password: String, kdfParams: Kdf, purpose: HashPurpose) async throws -> String
+
+    /// Returns the client for login functionality.
+    ///
+    func login() -> LoginClientProtocol
 
     /// Generate keys needed to onboard a new user without master key to key connector.
     ///
@@ -31,7 +35,7 @@ public protocol AuthClientService: AnyObject, Sendable {
 
     /// Initialize a new auth request.
     ///
-    func newAuthRequest(email: String) throws -> AuthRequestResponse
+    func newAuthRequest(email: String) async throws -> AuthRequestResponse
 
     /// Calculate password strength.
     ///
@@ -57,10 +61,6 @@ public protocol AuthClientService: AnyObject, Sendable {
     ///
     func validatePasswordUserKey(password: String, encryptedUserKey: String) async throws -> String
 
-    /// Validate the user PIN.
-    ///
-    func validatePin(pin: String, pinProtectedUserKey: EncString) async throws -> Bool
-
     /// Validates a PIN against a PIN-protected user key envelope.
     ///
     func validatePinProtectedUserKeyEnvelope(
@@ -72,6 +72,10 @@ public protocol AuthClientService: AnyObject, Sendable {
 // MARK: - AuthClient
 
 extension AuthClient: AuthClientService {
+    public func login() -> LoginClientProtocol {
+        login() as LoginClient
+    }
+
     public func registration() -> RegistrationClientProtocol {
         registration() as RegistrationClient
     }

@@ -6,16 +6,16 @@ import Foundation
 
 class MockCipherService: CipherService {
     var addCipherWithServerCiphers = [Cipher]()
+    var addCipherWithServerEncryptedByKeyId: String?
     var addCipherWithServerEncryptedFor: String?
-    var addCipherWithServerResult: Result<Void, Error> = .success(())
+    var addCipherWithServerResult: Result<Cipher, Error> = .success(.fixture())
 
     var archiveCipherId: String?
     var archiveCipher: Cipher?
     var archiveCipherResult: Result<Void, Error> = .success(())
 
-    var bulkShareCiphersWithServerCiphers = [[Cipher]]()
+    var bulkShareCiphersEncryptionContexts = [[EncryptionContext]]()
     var bulkShareCiphersWithServerCollectionIds: [String]?
-    var bulkShareCiphersWithServerEncryptedFor: String?
     var bulkShareCiphersWithServerResult: Result<Void, Error> = .success(())
 
     var cipherCountResult: Result<Int, Error> = .success(0)
@@ -32,6 +32,7 @@ class MockCipherService: CipherService {
 
     var deleteCipherWithLocalStorageId: String?
     var deleteCipherWithLocalStorageResult: Result<Void, Error> = .success(())
+    var deleteCipherWithLocalStorageUserId: String?
 
     var downloadAttachmentId: String?
     var downloadAttachmentResult: Result<URL?, Error> = .success(nil)
@@ -65,6 +66,7 @@ class MockCipherService: CipherService {
     var saveAttachmentWithServerResult: Result<Cipher, Error> = .success(.fixture())
 
     var shareCipherWithServerCiphers = [Cipher]()
+    var shareCipherWithServerEncryptedByKeyId: String?
     var shareCipherWithServerEncryptedFor: String?
     var shareCipherWithServerResult: Result<Void, Error> = .success(())
 
@@ -79,6 +81,7 @@ class MockCipherService: CipherService {
     var updateCipherWithLocalStorageResult: Result<Void, Error> = .success(())
 
     var updateCipherWithServerCiphers = [Cipher]()
+    var updateCipherWithServerEncryptedByKeyId: String?
     var updateCipherWithServerEncryptedFor: String?
     var updateCipherWithServerResult: Result<Void, Error> = .success(())
 
@@ -89,10 +92,11 @@ class MockCipherService: CipherService {
     var unarchivedCipher: Cipher?
     var unarchiveWithServerResult: Result<Void, Error> = .success(())
 
-    func addCipherWithServer(_ cipher: Cipher, encryptedFor: String) async throws {
+    func addCipherWithServer(_ cipher: Cipher, encryptedByKeyId: String?, encryptedFor: String) async throws -> Cipher {
         addCipherWithServerCiphers.append(cipher)
+        addCipherWithServerEncryptedByKeyId = encryptedByKeyId
         addCipherWithServerEncryptedFor = encryptedFor
-        try addCipherWithServerResult.get()
+        return try addCipherWithServerResult.get()
     }
 
     func archiveCipherWithServer(id: String, _ cipher: Cipher) async throws {
@@ -102,13 +106,11 @@ class MockCipherService: CipherService {
     }
 
     func bulkShareCiphersWithServer(
-        _ ciphers: [Cipher],
+        _ encryptionContexts: [EncryptionContext],
         collectionIds: [String],
-        encryptedFor: String,
     ) async throws {
-        bulkShareCiphersWithServerCiphers.append(ciphers)
+        bulkShareCiphersEncryptionContexts.append(encryptionContexts)
         bulkShareCiphersWithServerCollectionIds = collectionIds
-        bulkShareCiphersWithServerEncryptedFor = encryptedFor
         try bulkShareCiphersWithServerResult.get()
     }
 
@@ -123,6 +125,12 @@ class MockCipherService: CipherService {
 
     func deleteCipherWithLocalStorage(id: String) async throws {
         deleteCipherWithLocalStorageId = id
+        return try deleteCipherWithLocalStorageResult.get()
+    }
+
+    func deleteCipherWithLocalStorage(id: String, userId: String) async throws {
+        deleteCipherWithLocalStorageId = id
+        deleteCipherWithLocalStorageUserId = userId
         return try deleteCipherWithLocalStorageResult.get()
     }
 
@@ -173,8 +181,9 @@ class MockCipherService: CipherService {
         return try saveAttachmentWithServerResult.get()
     }
 
-    func shareCipherWithServer(_ cipher: Cipher, encryptedFor: String) async throws {
+    func shareCipherWithServer(_ cipher: Cipher, encryptedByKeyId: String?, encryptedFor: String) async throws {
         shareCipherWithServerCiphers.append(cipher)
+        shareCipherWithServerEncryptedByKeyId = encryptedByKeyId
         shareCipherWithServerEncryptedFor = encryptedFor
         try shareCipherWithServerResult.get()
     }
@@ -201,8 +210,9 @@ class MockCipherService: CipherService {
         return try updateCipherWithLocalStorageResult.get()
     }
 
-    func updateCipherWithServer(_ cipher: Cipher, encryptedFor: String) async throws {
+    func updateCipherWithServer(_ cipher: Cipher, encryptedByKeyId: String?, encryptedFor: String) async throws {
         updateCipherWithServerCiphers.append(cipher)
+        updateCipherWithServerEncryptedByKeyId = encryptedByKeyId
         updateCipherWithServerEncryptedFor = encryptedFor
         try updateCipherWithServerResult.get()
     }

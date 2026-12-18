@@ -1,5 +1,6 @@
 import BitwardenKitMocks
 import Foundation
+import LocalAuthentication
 import Security
 import Testing
 
@@ -151,6 +152,56 @@ struct KeychainServiceFacadeTests { // swiftlint:disable:this type_body_length
         await #expect(throws: KeychainServiceError.osStatusError(errSecDuplicateItem)) {
             try await subject.setIdentity(identity, for: item)
         }
+    }
+
+    // MARK: Tests - containsValue(for:)
+
+    /// `containsValue(for:)` returns `true` when the item exists but requires biometric auth.
+    @Test
+    func containsValue_returnsTrueWhenItemExistsWithBiometricAuth() async {
+        let item = MockKeychainItem(unformattedKey: "biometric_key")
+        keychainService.searchThrowableError = KeychainServiceError.osStatusError(errSecInteractionNotAllowed)
+
+        let result = await subject.containsValue(for: item)
+
+        #expect(result == true)
+    }
+
+    /// `containsValue(for:)` returns `false` when the item is not found.
+    @Test
+    func containsValue_returnsFalseWhenItemNotFound() async {
+        let item = MockKeychainItem(unformattedKey: "biometric_key")
+        keychainService.searchReturnValue = nil
+
+        let result = await subject.containsValue(for: item)
+
+        #expect(result == false)
+    }
+
+    /// `containsValue(for:)` returns `false` on unrelated keychain errors.
+    @Test
+    func containsValue_returnsFalseOnOtherErrors() async {
+        let item = MockKeychainItem(unformattedKey: "biometric_key")
+        keychainService.searchThrowableError = KeychainServiceError.osStatusError(errSecNotAvailable)
+
+        let result = await subject.containsValue(for: item)
+
+        #expect(result == false)
+    }
+
+    /// `containsValue(for:)` uses an `LAContext` with `interactionNotAllowed` and omits `kSecReturnData`.
+    @Test
+    func containsValue_usesCorrectQuery() async throws {
+        let item = MockKeychainItem(unformattedKey: "biometric_key")
+        keychainService.searchReturnValue = nil
+
+        _ = await subject.containsValue(for: item)
+
+        let query = try #require(keychainService.searchReceivedQuery as? [String: Any])
+        let context = try #require(query[kSecUseAuthenticationContext as String] as? LAContext)
+        #expect(context.interactionNotAllowed == true)
+        #expect(query[kSecReturnAttributes as String] as? Bool == true)
+        #expect(query[kSecReturnData as String] == nil)
     }
 
     // MARK: Tests - deleteValue(for:)
@@ -333,6 +384,58 @@ struct KeychainServiceFacadeTests { // swiftlint:disable:this type_body_length
 
         let storedData = try #require(addAttributes[kSecValueData as String] as? Data)
         #expect(storedData == Data("new-value".utf8))
+    }
+
+    /// `setValue(_:for:context:)` puts a supplied `LAContext` in the update query.
+    @Test
+    func setValue_withContext_updatesExistingItem_contextInQuery() async throws {
+        let item = MockKeychainItem(unformattedKey: "test_key")
+        let context = LAContext()
+        keychainService.accessControlReturnValue = try makeAccessControl()
+
+        try await subject.setValue("new-value", for: item, context: context)
+
+        #expect(!keychainService.addCalled)
+        let updateReceivedArguments = try #require(keychainService.updateReceivedArguments)
+
+        let updateQuery = try #require(updateReceivedArguments.query as? [String: Any])
+        let queryContext = try #require(updateQuery[kSecUseAuthenticationContext as String] as? LAContext)
+        #expect(queryContext === context)
+
+        let receivedAttributes = try #require(updateReceivedArguments.attributes as? [String: Any])
+        #expect(receivedAttributes[kSecUseAuthenticationContext as String] == nil)
+    }
+
+    /// `setValue(_:for:context:)` includes a supplied `LAContext` in the add attributes when the
+    /// update returns `errSecItemNotFound`.
+    @Test
+    func setValue_withContext_addsNewItem_contextInAttributes() async throws {
+        let item = MockKeychainItem(unformattedKey: "test_key")
+        let context = LAContext()
+        keychainService.accessControlReturnValue = try makeAccessControl()
+        keychainService.updateThrowableError = KeychainServiceError.osStatusError(errSecItemNotFound)
+
+        try await subject.setValue("new-value", for: item, context: context)
+
+        #expect(keychainService.addCallsCount == 1)
+        let addAttributes = try #require(keychainService.addReceivedAttributes as? [String: Any])
+        let addContext = try #require(addAttributes[kSecUseAuthenticationContext as String] as? LAContext)
+        #expect(addContext === context)
+        let storedData = try #require(addAttributes[kSecValueData as String] as? Data)
+        #expect(storedData == Data("new-value".utf8))
+    }
+
+    /// `setValue(_:for:)` doesn't include an authentication context when none is supplied.
+    @Test
+    func setValue_withoutContext_omitsContext() async throws {
+        let item = MockKeychainItem(unformattedKey: "test_key")
+        keychainService.accessControlReturnValue = try makeAccessControl()
+
+        try await subject.setValue("new-value", for: item)
+
+        let updateReceivedArguments = try #require(keychainService.updateReceivedArguments)
+        let updateQuery = try #require(updateReceivedArguments.query as? [String: Any])
+        #expect(updateQuery[kSecUseAuthenticationContext as String] == nil)
     }
 
     /// `setValue(_:for:)` passes the item's `protection` and `accessControlFlags` to the access control call.

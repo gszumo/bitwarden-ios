@@ -161,14 +161,61 @@ class SyncAPIServiceTests: BitwardenTestCase {
                     culture: "en-US",
                     email: "user@bitwarden.com",
                     id: "c8aa1e36-4427-11ee-be56-0242ac120002",
-                    key: "key",
                     organizations: [],
+                    premiumTrialEndDate: Date(year: 2027, month: 1, day: 2),
                     privateKey: "private key",
+                    providerOrganizations: [],
                     securityStamp: "stamp",
                 ),
                 sends: [],
             ),
         )
+    }
+
+    /// `getSync()` successfully decodes a legacy-only response — `policiesNew` is absent and
+    /// `profile.organizationsNew` is absent.
+    func test_sync_withPoliciesNew_legacyOnly() async throws {
+        client.result = .httpSuccess(testData: .syncWithPolicies)
+
+        let response = try await subject.getSync()
+
+        XCTAssertNil(response.policiesNew)
+        XCTAssertNil(response.profile?.organizationsNew)
+        XCTAssertEqual(response.policies?.isEmpty, false)
+    }
+
+    /// `getSync()` successfully decodes a response where only the new fields are present —
+    /// `policiesNew` at the sync root and `profile.organizationsNew` on the profile, with
+    /// the legacy `policies` absent and `profile.organizations` empty.
+    func test_sync_withPoliciesNew_newOnly() async throws {
+        client.result = .httpSuccess(testData: .syncWithPoliciesNewOnly)
+
+        let response = try await subject.getSync()
+
+        XCTAssertEqual(response.policiesNew?.count, 1)
+        XCTAssertEqual(response.policiesNew?.first?.id, "policy-new-1")
+        XCTAssertNil(response.policies)
+        XCTAssertEqual(response.profile?.organizationsNew?.count, 1)
+        XCTAssertEqual(response.profile?.organizationsNew?.first?.id, "org-new-1")
+        XCTAssertEqual(response.profile?.organizations?.count, 0)
+    }
+
+    /// `getSync()` successfully decodes a response where both new fields and legacy fields are
+    /// present: `policiesNew` alongside `policies`, and `profile.organizationsNew` alongside
+    /// `profile.organizations`.
+    func test_sync_withPoliciesNew_newAndLegacy() async throws {
+        client.result = .httpSuccess(testData: .syncWithNewAndLegacyFields)
+
+        let response = try await subject.getSync()
+
+        XCTAssertEqual(response.policiesNew?.count, 1)
+        XCTAssertEqual(response.policiesNew?.first?.id, "policy-new-1")
+        XCTAssertEqual(response.policies?.count, 1)
+        XCTAssertEqual(response.policies?.first?.id, "policy-legacy-1")
+        XCTAssertEqual(response.profile?.organizationsNew?.count, 1)
+        XCTAssertEqual(response.profile?.organizationsNew?.first?.id, "org-new-1")
+        XCTAssertEqual(response.profile?.organizations?.count, 1)
+        XCTAssertEqual(response.profile?.organizations?.first?.id, "org-legacy-1")
     }
 
     /// `getSync()` successfully decodes a response with sends.
@@ -217,5 +264,18 @@ class SyncAPIServiceTests: BitwardenTestCase {
                 ],
             ),
         )
+    }
+
+    /// `getSync()` successfully decodes a response containing a policy with a type the app doesn't
+    /// recognize, preserving the unrecognized raw value.
+    func test_sync_withUnknownPolicyType() async throws {
+        client.result = .httpSuccess(testData: .syncWithUnknownPolicyType)
+
+        let response = try await subject.getSync()
+
+        let policies = try XCTUnwrap(response.policies)
+        XCTAssertEqual(policies.map(\.id), ["policy-0", "policy-unknown"])
+        XCTAssertEqual(policies.map(\.type), [.twoFactorAuthentication, nil])
+        XCTAssertEqual(policies.last?.$type, .unknown(99))
     }
 }

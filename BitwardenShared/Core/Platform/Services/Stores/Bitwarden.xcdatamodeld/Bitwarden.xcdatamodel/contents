@@ -58,7 +58,7 @@
         <attribute name="password" attributeType="String"/>
         <attribute name="userId" attributeType="String"/>
     </entity>
-    <entity name="PolicyData" representedClassName=".PolicyData" syncable="YES">
+    <entity name="PolicyNewData" representedClassName=".PolicyData" syncable="YES">
         <attribute name="id" attributeType="String"/>
         <attribute name="modelData" attributeType="Binary"/>
         <attribute name="userId" attributeType="String"/>

@@ -11,6 +11,7 @@ class DebugMenuProcessorTests: BitwardenTestCase {
 
     var configService: MockConfigService!
     var coordinator: MockCoordinator<DebugMenuRoute, Void>!
+    var debugStateService: MockDebugStateService!
     var environmentService: MockEnvironmentService!
     var errorReportBuilder: MockErrorReportBuilder!
     var errorReporter: MockErrorReporter!
@@ -24,7 +25,8 @@ class DebugMenuProcessorTests: BitwardenTestCase {
 
         configService = MockConfigService()
         coordinator = MockCoordinator<DebugMenuRoute, Void>()
-        environmentService = MockEnvironmentService()
+        debugStateService = MockDebugStateService()
+        environmentService = MockEnvironmentService.withDefaults()
         errorReportBuilder = MockErrorReportBuilder()
         errorReporter = MockErrorReporter()
         serverCommunicationConfigClientSingleton = MockServerCommunicationConfigClientSingleton()
@@ -32,6 +34,7 @@ class DebugMenuProcessorTests: BitwardenTestCase {
             coordinator: coordinator.asAnyCoordinator(),
             services: ServiceContainer.withMocks(
                 configService: configService,
+                debugStateService: debugStateService,
                 errorReportBuilder: errorReportBuilder,
                 environmentService: environmentService,
                 errorReporter: errorReporter,
@@ -46,6 +49,7 @@ class DebugMenuProcessorTests: BitwardenTestCase {
 
         configService = nil
         coordinator = nil
+        debugStateService = nil
         environmentService = nil
         errorReportBuilder = nil
         errorReporter = nil
@@ -88,6 +92,27 @@ class DebugMenuProcessorTests: BitwardenTestCase {
         await subject.perform(.viewAppeared)
 
         XCTAssertEqual(subject.state.userID, "12345")
+    }
+
+    /// `perform(.clearMasterPasswordUnlock)` clears masterPasswordUnlock and shows a success toast.
+    @MainActor
+    func test_perform_clearMasterPasswordUnlock_success() async {
+        await subject.perform(.clearMasterPasswordUnlock)
+
+        XCTAssertTrue(debugStateService.clearMasterPasswordUnlockForActiveAccountCalled)
+        XCTAssertEqual(subject.state.toast?.title, Localizations.masterPasswordUnlockCleared)
+    }
+
+    /// `perform(.clearMasterPasswordUnlock)` logs an error when the clear operation fails.
+    @MainActor
+    func test_perform_clearMasterPasswordUnlock_error() async {
+        debugStateService.clearMasterPasswordUnlockForActiveAccountThrowableError = BitwardenTestError.example
+
+        await subject.perform(.clearMasterPasswordUnlock)
+
+        XCTAssertTrue(debugStateService.clearMasterPasswordUnlockForActiveAccountCalled)
+        XCTAssertEqual(errorReporter.errors.last as? BitwardenTestError, .example)
+        XCTAssertEqual(subject.state.toast?.title, Localizations.somethingWentWrong)
     }
 
     /// `perform(.clearSsoCookies)` clears the SSO cookie and shows a success toast.
@@ -162,11 +187,56 @@ class DebugMenuProcessorTests: BitwardenTestCase {
         XCTAssertEqual(subject.state.toast?.title, Localizations.somethingWentWrong)
     }
 
+    /// `perform(.markAccountSetupOnboardingPending)` marks account setup onboarding as pending and
+    /// shows a success toast.
+    @MainActor
+    func test_perform_markAccountSetupOnboardingPending_success() async {
+        await subject.perform(.markAccountSetupOnboardingPending)
+
+        XCTAssertTrue(debugStateService.markAccountSetupOnboardingPendingForActiveAccountCalled)
+        XCTAssertEqual(subject.state.toast?.title, "Account setup onboarding will show again")
+    }
+
+    /// `perform(.markAccountSetupOnboardingPending)` logs an error and shows an error toast when
+    /// marking account setup onboarding as pending fails.
+    @MainActor
+    func test_perform_markAccountSetupOnboardingPending_error() async {
+        debugStateService.markAccountSetupOnboardingPendingForActiveAccountThrowableError =
+            BitwardenTestError.example
+
+        await subject.perform(.markAccountSetupOnboardingPending)
+
+        XCTAssertEqual(errorReporter.errors.last as? BitwardenTestError, .example)
+        XCTAssertEqual(subject.state.toast?.title, Localizations.somethingWentWrong)
+    }
+
     /// `perform(.refreshFeatureFlags)` refreshes the current feature flags.
     @MainActor
     func test_perform_refreshFeatureFlags() async {
         await subject.perform(.refreshFeatureFlags)
         XCTAssertTrue(configService.refreshDebugFeatureFlagsCalled)
+    }
+
+    /// `perform(.resetPremiumTrialNotices)` resets the reverse Premium trial notices and shows a
+    /// success toast.
+    @MainActor
+    func test_perform_resetPremiumTrialNotices_success() async {
+        await subject.perform(.resetPremiumTrialNotices)
+
+        XCTAssertTrue(debugStateService.resetPremiumTrialNoticesForActiveAccountCalled)
+        XCTAssertEqual(subject.state.toast?.title, "Premium trial notices will show again")
+    }
+
+    /// `perform(.resetPremiumTrialNotices)` logs an error and shows an error toast when resetting
+    /// the reverse Premium trial notices fails.
+    @MainActor
+    func test_perform_resetPremiumTrialNotices_error() async {
+        debugStateService.resetPremiumTrialNoticesForActiveAccountThrowableError = BitwardenTestError.example
+
+        await subject.perform(.resetPremiumTrialNotices)
+
+        XCTAssertEqual(errorReporter.errors.last as? BitwardenTestError, .example)
+        XCTAssertEqual(subject.state.toast?.title, Localizations.somethingWentWrong)
     }
 
     /// `perform(.toggleFeatureFlag)` changes the state of the feature flag.
@@ -211,7 +281,7 @@ class DebugMenuProcessorTests: BitwardenTestCase {
         subject.receive(.generateSdkErrorReport)
         XCTAssertEqual(
             errorReporter.errors[safeIndex: 0] as? BitwardenSdk.BitwardenError,
-            BitwardenSdk.BitwardenError.Api(ApiError.ResponseContent(
+            BitwardenSdk.BitwardenError.Api(ApiError.Response(
                 message: "Generated SDK error report from debug view.",
             )),
         )

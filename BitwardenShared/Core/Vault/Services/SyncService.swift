@@ -78,6 +78,12 @@ protocol SyncService: AnyObject {
     /// - Returns: The organization ID if migration is needed, or `nil` if not.
     ///
     func organizationIdRequiringVaultMigration() async throws -> String?
+
+    /// A publisher for when a sync completes successfully.
+    ///
+    /// Emits after all sync data has been persisted.
+    ///
+    func syncCompletePublisher() -> AsyncPublisher<AnyPublisher<Void, Never>>
 }
 
 extension SyncService {
@@ -167,8 +173,11 @@ class DefaultSyncService: SyncService {
     /// The service for managing the collections for the user.
     private let collectionService: CollectionService
 
-    /// The service to get server-specified configuration.
-    private let configService: ConfigService
+    /// The service used by the application to report non-fatal errors.
+    private let errorReporter: ErrorReporter
+
+    /// The repository used by the application to manage fill-assist data.
+    private let fillAssistRepository: FillAssistRepository
 
     /// The service used by the application for recording temporary debug logs.
     private let flightRecorder: FlightRecorder
@@ -197,6 +206,9 @@ class DefaultSyncService: SyncService {
     /// The API service used to perform sync API requests.
     private let syncAPIService: SyncAPIService
 
+    /// The subject tracking when a sync completes successfully.
+    private let syncCompleteSubject = CurrentValueSubject<Void, Never>(())
+
     /// A delegate of the `SyncService` that is notified if a user's security stamp changes.
     weak var delegate: SyncServiceDelegate?
 
@@ -219,7 +231,7 @@ class DefaultSyncService: SyncService {
     ///   - cipherService: The service for managing the ciphers for the user.
     ///   - clientService: The service that handles common client functionality such as encryption and decryption.
     ///   - collectionService: The service for managing the collections for the user.
-    ///   - configService: The service to get server-specified configuration.
+    ///   - errorReporter: The service used by the application to report non-fatal errors.
     ///   - flightRecorder: The service used by the application for recording temporary debug logs.
     ///   - folderService: The service for managing the folders for the user.
     ///   - keyConnectorService: The service used by the application to manage Key Connector.
@@ -239,7 +251,8 @@ class DefaultSyncService: SyncService {
         cipherService: CipherService,
         clientService: ClientService,
         collectionService: CollectionService,
-        configService: ConfigService,
+        errorReporter: ErrorReporter,
+        fillAssistRepository: FillAssistRepository,
         flightRecorder: FlightRecorder,
         folderService: FolderService,
         keyConnectorService: KeyConnectorService,
@@ -258,7 +271,8 @@ class DefaultSyncService: SyncService {
         self.cipherService = cipherService
         self.clientService = clientService
         self.collectionService = collectionService
-        self.configService = configService
+        self.errorReporter = errorReporter
+        self.fillAssistRepository = fillAssistRepository
         self.flightRecorder = flightRecorder
         self.folderService = folderService
         self.keyConnectorService = keyConnectorService
@@ -283,9 +297,6 @@ class DefaultSyncService: SyncService {
     }
 
     func organizationIdRequiringVaultMigration() async throws -> String? {
-        guard await configService.getFeatureFlag(.migrateMyVaultToMyItems) else {
-            return nil
-        }
         guard let organizationId = await policyService.getEarliestOrganizationApplyingPolicy(.personalOwnership)
         else {
             return nil
@@ -296,6 +307,10 @@ class DefaultSyncService: SyncService {
         }
 
         return organizationId
+    }
+
+    func syncCompletePublisher() -> AsyncPublisher<AnyPublisher<Void, Never>> {
+        syncCompleteSubject.eraseToAnyPublisher().values
     }
 
     // MARK: Private
@@ -422,6 +437,8 @@ extension DefaultSyncService {
         let account = try await stateService.getActiveAccount()
         let userId = account.profile.userId
 
+        await fillAssistRepository.syncRules()
+
         guard try await needsSync(forceSync: forceSync, isPeriodic: isPeriodic, userId: userId) else {
             return
         }
@@ -435,14 +452,14 @@ extension DefaultSyncService {
             return
         }
 
-        if let organizations = response.profile?.organizations {
+        if let effectiveOrganizations = response.profile?.effectiveOrganizations {
             if await !vaultTimeoutService.isLocked(userId: userId) {
                 try await organizationService.initializeOrganizationCrypto(
-                    organizations: organizations.compactMap(Organization.init),
+                    organizations: effectiveOrganizations.compactMap(Organization.init),
                 )
             }
-            try await organizationService.replaceOrganizations(organizations, userId: userId)
-            try await checkTdeUserNeedsToSetPassword(account, organizations)
+            try await organizationService.replaceOrganizations(effectiveOrganizations, userId: userId)
+            try await checkTdeUserNeedsToSetPassword(account, effectiveOrganizations)
         }
 
         if let profile = response.profile {
@@ -451,13 +468,15 @@ extension DefaultSyncService {
         if let masterPasswordUnlock = response.userDecryption?.masterPasswordUnlock {
             await stateService.setAccountMasterPasswordUnlock(masterPasswordUnlock, userId: userId)
         }
+        await stateService.setV2UpgradeToken(response.userDecryption?.v2UpgradeToken, userId: userId)
+        await reinitUserCryptoIfNeeded(userId: userId)
 
         try await cipherService.replaceCiphers(response.ciphers, userId: userId)
         try await collectionService.replaceCollections(response.collections, userId: userId)
         try await folderService.replaceFolders(response.folders, userId: userId)
         try await sendService.replaceSends(response.sends, userId: userId)
         try await settingsService.replaceEquivalentDomains(response.domains, userId: userId)
-        try await policyService.replacePolicies(response.policies, userId: userId)
+        try await policyService.replacePolicies(response.effectivePolicies, userId: userId)
         try await stateService.setLastSyncTime(timeProvider.presentTime, userId: userId)
         try await stateService.setLastSyncMonotonicTime(timeProvider.monotonicTime, userId: userId)
         try await checkVaultTimeoutPolicy()
@@ -474,6 +493,7 @@ extension DefaultSyncService {
         }
 
         await delegate?.onFetchSyncSucceeded(userId: userId)
+        syncCompleteSubject.send(())
     }
 
     func deleteCipher(data: SyncCipherNotification) async throws {
@@ -636,8 +656,36 @@ extension DefaultSyncService {
         await stateService.updateProfile(from: profile, userId: userId)
         try await stateService.setUsesKeyConnector(profile.usesKeyConnector, userId: userId)
 
-        if let accountEncryptionKeys = AccountEncryptionKeys(responseModel: profile) {
-            try await stateService.setAccountEncryptionKeys(accountEncryptionKeys, userId: userId)
+        if let cryptographicState = WrappedAccountCryptographicState(responseModel: profile) {
+            try await stateService.setAccountCryptographicState(cryptographicState, userId: userId)
+        }
+    }
+
+    /// Re-initializes the SDK's crypto with the newly synced cryptographic state if the user has a pending V2
+    /// upgrade token and their vault is currently unlocked, e.g. after a no-logout key rotation. Without this, an
+    /// unlocked SDK would continue decrypting with the old (V1) user key until the next full vault unlock.
+    ///
+    /// Errors are logged rather than thrown so a failed re-initialization doesn't block the rest of the sync. The
+    /// next vault unlock initializes the SDK's crypto with the upgrade token, which recovers from this.
+    ///
+    /// - Parameter userId: The userId of the account whose crypto should be re-initialized.
+    ///
+    private func reinitUserCryptoIfNeeded(userId: String) async {
+        guard await !vaultTimeoutService.isLocked(userId: userId),
+              let upgradeToken = await stateService.getV2UpgradeToken(userId: userId)
+        else { return }
+
+        do {
+            let cryptographicState = try await stateService.getAccountCryptographicState(userId: userId)
+            try await clientService.crypto(for: userId).reinitUserCrypto(
+                req: ReinitUserCryptoRequest(
+                    accountCryptographicState: cryptographicState,
+                    upgradeToken: upgradeToken,
+                ),
+            )
+            await flightRecorder.log("[Auth] Re-initialized user crypto after sync with V2 upgrade token")
+        } catch {
+            errorReporter.log(error: error)
         }
     }
 } // swiftlint:disable:this file_length

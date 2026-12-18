@@ -6,28 +6,35 @@ import BitwardenSdkMocks
 @testable import BitwardenShared
 
 class MockClientService: ClientService {
-    var mockAuth: MockAuthClient
+    var mockAuth: MockAuthClientService
     var mockAuthIsPreAuth = false
     var mockAuthUserId: String?
-    var mockCrypto: MockCryptoClient
-    var mockExporters: MockExporterClient
+    var mockCrypto: MockCryptoClientProtocol
+    var mockExporters: MockExporterClientProtocol
     var mockGenerators: MockGeneratorClientsProtocol
     var mockGeneratorsIsPreAuth = false
     var mockGeneratorsUserId: String?
     var mockPlatform: MockPlatformClientService
     var mockPlatformIsPreAuth = false
+    var mockPolicies: MockPoliciesClientProtocol
     var mockSends: MockSendClientProtocol
+    var mockUserCryptoManagement: MockUserCryptoManagementClientService
+    var mockUserCryptoManagementUserId: String?
     var mockVault: MockVaultClientService
+    var mockVaultUserId: String?
     var platformCallCount = 0
     var platformError: Error?
+    var policiesError: Error?
     var userClientArray = [String: BitwardenSdkClient]()
+    var userCryptoManagementError: Error?
 
     init(
-        auth: MockAuthClient = MockAuthClient(),
-        crypto: MockCryptoClient = MockCryptoClient(),
-        exporters: MockExporterClient = MockExporterClient(),
+        auth: MockAuthClientService = MockAuthClientService(),
+        crypto: MockCryptoClientProtocol = MockCryptoClientProtocol(),
+        exporters: MockExporterClientProtocol = MockExporterClientProtocol(),
         generators: MockGeneratorClientsProtocol = MockGeneratorClientsProtocol(),
-        platform: MockPlatformClientService = MockPlatformClientService(),
+        platform: MockPlatformClientService = MockPlatformClientService.withMocks(),
+        policies: MockPoliciesClientProtocol = MockPoliciesClientProtocol(),
         sends: MockSendClientProtocol = {
             let mock = MockSendClientProtocol()
             mock.decryptClosure = { SendView(send: $0) }
@@ -35,6 +42,7 @@ class MockClientService: ClientService {
             mock.encryptBufferClosure = { _, buffer in buffer }
             return mock
         }(),
+        userCryptoManagement: MockUserCryptoManagementClientService = .withMocks(),
         vault: MockVaultClientService = MockVaultClientService(),
     ) {
         mockAuth = auth
@@ -42,7 +50,9 @@ class MockClientService: ClientService {
         mockExporters = exporters
         mockGenerators = generators
         mockPlatform = platform
+        mockPolicies = policies
         mockSends = sends
+        mockUserCryptoManagement = userCryptoManagement
         mockVault = vault
     }
 
@@ -75,6 +85,11 @@ class MockClientService: ClientService {
         return mockPlatform
     }
 
+    func policies(for userId: String?) throws -> PoliciesClientProtocol {
+        if let policiesError { throw policiesError }
+        return mockPolicies
+    }
+
     func removeClient(for userId: String?) async throws {
         guard let userId else { return }
         userClientArray.removeValue(forKey: userId)
@@ -84,7 +99,14 @@ class MockClientService: ClientService {
         mockSends
     }
 
+    func userCryptoManagement(for userId: String?) throws -> UserCryptoManagementClientService {
+        mockUserCryptoManagementUserId = userId
+        if let userCryptoManagementError { throw userCryptoManagementError }
+        return mockUserCryptoManagement
+    }
+
     func vault(for userId: String?) -> VaultClientService {
-        mockVault
+        mockVaultUserId = userId
+        return mockVault
     }
 }

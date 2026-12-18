@@ -6,6 +6,18 @@ import SwiftUI
 public struct BitwardenTextValueField<AccessoryContent>: View where AccessoryContent: View {
     // MARK: Properties
 
+    /// Any accessory content that should be displayed on the trailing edge of the field. This
+    /// content automatically has the `AccessoryButtonStyle` applied to it.
+    var accessoryContent: AccessoryContent?
+
+    /// The (optional) footer text displayed below the field, separated by a divider.
+    var footer: String?
+
+    /// Whether VoiceOver should announce the value's characters individually (e.g.
+    /// "1 2 3 4" instead of "one thousand two hundred thirty-four") rather than using its
+    /// default heuristics for the rendered text.
+    var spellOutAccessibilityValue: Bool
+
     /// Whether the text selection is enabled.
     /// Warning: This only allows Copy/Share actions but not range selection.
     var textSelectionEnabled: Bool
@@ -26,10 +38,6 @@ public struct BitwardenTextValueField<AccessoryContent>: View where AccessoryCon
     /// The (optional) accessibility identifier to apply to the displayed value of the field
     var valueAccessibilityIdentifier: String?
 
-    /// Any accessory content that should be displayed on the trailing edge of the field. This
-    /// content automatically has the `AccessoryButtonStyle` applied to it.
-    var accessoryContent: AccessoryContent?
-
     /// A value indicating whether the textfield is currently enabled or disabled.
     @Environment(\.isEnabled) var isEnabled: Bool
 
@@ -42,35 +50,55 @@ public struct BitwardenTextValueField<AccessoryContent>: View where AccessoryCon
     // MARK: View
 
     public var body: some View {
-        BitwardenField(
-            title: title,
-            titleAccessibilityIdentifier: titleAccessibilityIdentifier,
-        ) {
-            if useUIKitTextView {
-                BitwardenUITextView(
-                    text: .constant(value),
-                    calculatedHeight: $textViewDynamicHeight,
-                    isEditable: false,
-                    isFocused: .constant(false),
-                )
-                .frame(minHeight: textViewDynamicHeight)
-            } else {
-                Text(value)
-                    .styleGuide(.body, includeLinePadding: false, includeLineSpacing: false)
-                    .multilineTextAlignment(.leading)
-                    .foregroundColor(
-                        isEnabled
-                            ? SharedAsset.Colors.textPrimary.swiftUIColor
-                            : SharedAsset.Colors.textDisabled.swiftUIColor,
-                    )
-                    .accessibilityIdentifier(valueAccessibilityIdentifier ?? value)
-                    .if(textSelectionEnabled) { textView in
-                        textView
-                            .textSelection(.enabled)
-                    }
+        // Only use a footer when there's footer text, so fields without one are unchanged.
+        if let footer {
+            BitwardenField(
+                title: title,
+                titleAccessibilityIdentifier: titleAccessibilityIdentifier,
+                footer: footer,
+            ) {
+                valueView
+            } accessoryContent: {
+                accessoryContent
             }
-        } accessoryContent: {
-            accessoryContent
+        } else {
+            BitwardenField(
+                title: title,
+                titleAccessibilityIdentifier: titleAccessibilityIdentifier,
+            ) {
+                valueView
+            } accessoryContent: {
+                accessoryContent
+            }
+        }
+    }
+
+    /// The view that displays the field's value.
+    @ViewBuilder private var valueView: some View {
+        if useUIKitTextView {
+            BitwardenUITextView(
+                text: .constant(value),
+                calculatedHeight: $textViewDynamicHeight,
+                isEditable: false,
+                isFocused: .constant(false),
+                spellOutAccessibilityValue: spellOutAccessibilityValue,
+            )
+            .frame(minHeight: textViewDynamicHeight)
+        } else {
+            Text(value)
+                .styleGuide(.body, includeLinePadding: false, includeLineSpacing: false)
+                .multilineTextAlignment(.leading)
+                .foregroundColor(
+                    isEnabled
+                        ? SharedAsset.Colors.textPrimary.swiftUIColor
+                        : SharedAsset.Colors.textDisabled.swiftUIColor,
+                )
+                .accessibilityIdentifier(valueAccessibilityIdentifier ?? value)
+                .speechSpellsOutCharacters(spellOutAccessibilityValue)
+                .if(textSelectionEnabled) { textView in
+                    textView
+                        .textSelection(.enabled)
+                }
         }
     }
 
@@ -82,28 +110,35 @@ public struct BitwardenTextValueField<AccessoryContent>: View where AccessoryCon
     ///   - titleAccessibilityIdentifier: The (optional) accessibility identifier to apply
     ///     to the title of the field (if it exists)
     ///   - value: The text value to display in this field.
+    ///   - footer: The (optional) footer text displayed below the field, separated by a divider.
     ///   - valueAccessibilityIdentifier: The (optional) accessibility identifier to apply
     ///     to the displayed value of the field
     ///   - textSelectionEnabled: Whether text selection is enabled.
     ///     This doesn't allow range selection, only copy/share actions.
     ///   - useUIKitTextView: Whether we should use a UITextView or a SwiftUI version.
+    ///   - spellOutAccessibilityValue: Whether VoiceOver should announce the value's characters
+    ///     individually rather than using its default heuristics for the rendered text.
     ///   - accessoryContent: Any accessory content that should be displayed on the trailing edge of
     ///     the field. This content automatically has the `AccessoryButtonStyle` applied to it.
     public init(
         title: String? = nil,
         titleAccessibilityIdentifier: String? = "ItemName",
         value: String,
+        footer: String? = nil,
         valueAccessibilityIdentifier: String? = "ItemValue",
         textSelectionEnabled: Bool = true,
         useUIKitTextView: Bool = false,
+        spellOutAccessibilityValue: Bool = false,
         @ViewBuilder accessoryContent: () -> AccessoryContent,
     ) {
         self.textSelectionEnabled = textSelectionEnabled
         self.title = title
         self.titleAccessibilityIdentifier = titleAccessibilityIdentifier
         self.value = value
+        self.footer = footer
         self.useUIKitTextView = useUIKitTextView
         self.valueAccessibilityIdentifier = valueAccessibilityIdentifier
+        self.spellOutAccessibilityValue = spellOutAccessibilityValue
         self.accessoryContent = accessoryContent()
     }
 }
@@ -116,27 +151,34 @@ public extension BitwardenTextValueField where AccessoryContent == EmptyView {
     ///   - titleAccessibilityIdentifier: The (optional) accessibility identifier to apply
     ///     to the title of the field (if it exists)
     ///   - value: The text value to display in this field.
+    ///   - footer: The (optional) footer text displayed below the field, separated by a divider.
     ///   - valueAccessibilityIdentifier: The (optional) accessibility identifier to apply
     ///     to the displayed value of the field
     ///   - textSelectionEnabled: Whether text selection is enabled.
     ///     This doesn't allow range selection, only copy/share actions.
     ///   - useUIKitTextView: Whether we should use a UITextView or a SwiftUI version.
+    ///   - spellOutAccessibilityValue: Whether VoiceOver should announce the value's characters
+    ///     individually rather than using its default heuristics for the rendered text.
     ///
     init(
         title: String? = nil,
         titleAccessibilityIdentifier: String? = "ItemName",
         value: String,
+        footer: String? = nil,
         valueAccessibilityIdentifier: String? = "ItemValue",
         textSelectionEnabled: Bool = true,
         useUIKitTextView: Bool = false,
+        spellOutAccessibilityValue: Bool = false,
     ) {
         self.init(
             title: title,
             titleAccessibilityIdentifier: titleAccessibilityIdentifier,
             value: value,
+            footer: footer,
             valueAccessibilityIdentifier: valueAccessibilityIdentifier,
             textSelectionEnabled: textSelectionEnabled,
             useUIKitTextView: useUIKitTextView,
+            spellOutAccessibilityValue: spellOutAccessibilityValue,
         ) {
             EmptyView()
         }
@@ -151,10 +193,13 @@ public extension BitwardenTextValueField where AccessoryContent == AccessoryButt
     ///   - titleAccessibilityIdentifier: The (optional) accessibility identifier to apply
     ///     to the title of the field (if it exists).
     ///   - value: The text value to display in this field.
+    ///   - footer: The (optional) footer text displayed below the field, separated by a divider.
     ///   - valueAccessibilityIdentifier: The (optional) accessibility identifier to apply
     ///     to the displayed value of the field.
     ///   - textSelectionEnabled: Whether text selection is enabled.
     ///   - useUIKitTextView: Whether we should use a UITextView or a SwiftUI version.
+    ///   - spellOutAccessibilityValue: Whether VoiceOver should announce the value's characters
+    ///     individually rather than using its default heuristics for the rendered text.
     ///   - copyButtonAction: The action to perform when the button is pressed.
     ///   - copyButtonAccessibilityIdentifier: The (optional) accessibility identifier to apply
     ///     to the button.
@@ -162,9 +207,11 @@ public extension BitwardenTextValueField where AccessoryContent == AccessoryButt
         title: String? = nil,
         titleAccessibilityIdentifier: String? = "ItemName",
         value: String,
+        footer: String? = nil,
         valueAccessibilityIdentifier: String? = "ItemValue",
         textSelectionEnabled: Bool = true,
         useUIKitTextView: Bool = false,
+        spellOutAccessibilityValue: Bool = false,
         copyButtonAccessibilityIdentifier: String,
         copyButtonAction: @escaping () -> Void,
     ) {
@@ -173,9 +220,11 @@ public extension BitwardenTextValueField where AccessoryContent == AccessoryButt
             title: title,
             titleAccessibilityIdentifier: titleAccessibilityIdentifier,
             value: value,
+            footer: footer,
             valueAccessibilityIdentifier: valueAccessibilityIdentifier,
             textSelectionEnabled: textSelectionEnabled,
             useUIKitTextView: useUIKitTextView,
+            spellOutAccessibilityValue: spellOutAccessibilityValue,
             accessoryContent: {
                 AccessoryButton(
                     asset: SharedAsset.Icons.copy24,
@@ -196,6 +245,18 @@ public extension BitwardenTextValueField where AccessoryContent == AccessoryButt
         BitwardenTextValueField(
             title: "Title",
             value: "Text field text",
+        )
+        .padding()
+    }
+    .background(Color(.systemGroupedBackground))
+}
+
+#Preview("Footer") {
+    VStack {
+        BitwardenTextValueField(
+            title: "Title",
+            value: "Text field text",
+            footer: "Footer text that explains something about the field.",
         )
         .padding()
     }

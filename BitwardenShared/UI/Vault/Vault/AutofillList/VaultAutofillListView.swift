@@ -19,16 +19,31 @@ struct VaultAutofillListView: View {
     /// The `TimeProvider` used to calculate TOTP expiration.
     var timeProvider: any TimeProvider
 
+    // MARK: Private properties
+
+    /// PM-28227 WORKAROUND: Whether the inline search field has focus in `autofillText` mode. Keeping
+    /// focus inside SwiftUI's focus system ensures `fromBecomeFirstResponder:0` /
+    /// `delayEndInputSession:NO`, preventing the 5-second RTI timer that fires when UIKit's explicit
+    /// `becomeFirstResponder()` (`fromBecomeFirstResponder:1`) is used instead. The search field is
+    /// focused when the list appears so the keyboard (kept alive by the extension's keyboard anchor
+    /// during unlock) types into a visible field. On iOS 27+, focus is cleared when an item is tapped
+    /// so no field is focused when the text-to-insert request completes (PM-40959).
+    @FocusState private var isSearchFieldFocused: Bool
+
     // MARK: View
 
     var body: some View {
-        ZStack {
-            VaultAutofillListSearchableView(store: store, timeProvider: timeProvider)
-
-            profileSwitcher
+        VStack(spacing: 0) {
+            if store.state.isAutofillingTextToInsertList {
+                inlineSearchBarView
+            }
+            ZStack {
+                VaultAutofillListSearchableView(store: store, timeProvider: timeProvider)
+                profileSwitcher
+            }
         }
         .navigationBar(title: store.state.group?.navigationTitle ?? Localizations.items, titleDisplayMode: .inline)
-        .if(store.state.excludedCredentialIdFound == nil) { view in
+        .if(store.state.excludedCredentialIdFound == nil && !store.state.isAutofillingTextToInsertList) { view in
             view.searchable(
                 text: store.binding(
                     get: \.searchText,
@@ -53,9 +68,81 @@ struct VaultAutofillListView: View {
                 )
             }
         }
+        .onAppear {
+            if store.state.isAutofillingTextToInsertList {
+                isSearchFieldFocused = true
+            }
+        }
+        .onChange(of: isSearchFieldFocused) { isFocused in
+            store.send(.searchStateChanged(isSearching: isFocused))
+        }
+        .onChange(of: store.state.shouldClearFocus) { shouldClear in
+            guard shouldClear else { return }
+            isSearchFieldFocused = false
+        }
     }
 
-    // MARK: Private properties
+    // MARK: Private views
+
+    /// An inline search bar shown instead of `.searchable` in `autofillText` mode.
+    ///
+    /// **PM-28227 workaround.** In `autofillText` mode the extension is presented as a keyboard
+    /// panel (InputUI) backed by a Remote Text Input (RTI) session. If any text field becomes first
+    /// responder via UIKit's explicit `becomeFirstResponder()`, the RTI system marks the session
+    /// with `delayEndInputSession:YES` (`fromBecomeFirstResponder:1`) and starts a ~5-second
+    /// countdown. When the timer fires, `endRemoteTextInputSessionWithID` tears down the keyboard
+    /// panel and the extension is dismissed.
+    ///
+    /// Using `.searchable` triggers `UISearchController`, which eventually calls explicit
+    /// `becomeFirstResponder()` on resign — starting that timer. This custom bar keeps every focus
+    /// transition inside SwiftUI's `@FocusState` machinery (`fromBecomeFirstResponder:0`,
+    /// `delayEndInputSession:NO`), so the RTI session is never put on a countdown regardless of
+    /// how many times the user opens and cancels search.
+    @ViewBuilder private var inlineSearchBarView: some View {
+        HStack(spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass")
+                    .foregroundStyle(Color(.tertiaryLabel))
+                    .font(.system(size: 15)) // swiftlint:disable:this style_guide_font
+                TextField(
+                    Localizations.search,
+                    text: store.binding(
+                        get: \.searchText,
+                        send: VaultAutofillListAction.searchTextChanged,
+                    ),
+                )
+                .focused($isSearchFieldFocused)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+                if !store.state.searchText.isEmpty {
+                    Button {
+                        store.send(.searchTextChanged(""))
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(Color(.tertiaryLabel))
+                            .font(.system(size: 15)) // swiftlint:disable:this style_guide_font
+                    }
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 7)
+            .background(Color(.tertiarySystemFill))
+            .clipShape(RoundedRectangle(cornerRadius: 10))
+
+            if !store.state.searchText.isEmpty {
+                Button(Localizations.cancel) {
+                    // Keep the search field focused so the keyboard always types into a visible field.
+                    isSearchFieldFocused = true
+                    store.send(.searchTextChanged(""))
+                }
+                .transition(.move(edge: .trailing).combined(with: .opacity))
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .animation(.default, value: store.state.searchText.isEmpty)
+        .background(SharedAsset.Colors.backgroundSecondary.swiftUIColor)
+    }
 
     /// A view that displays the ability to add or switch between account profiles
     @ViewBuilder private var profileSwitcher: some View {
@@ -87,6 +174,12 @@ private struct VaultAutofillListSearchableView: View {
     /// The `TimeProvider` used to calculate TOTP expiration.
     var timeProvider: any TimeProvider
 
+    // MARK: Private properties
+
+    /// Tracks the long-running excluded-credential stream task so it can be cancelled when the id
+    /// changes or the view disappears, preventing concurrent tasks from racing on state.
+    @SwiftUI.State private var excludedCredentialTask: Task<Void, Never>?
+
     // MARK: View
 
     var body: some View {
@@ -109,8 +202,15 @@ private struct VaultAutofillListSearchableView: View {
             .searchDebouncedTask(id: store.state.searchText) {
                 await store.perform(.search(store.state.searchText))
             }
-            .task(id: store.state.excludedCredentialIdFound) {
-                await store.perform(.excludedCredentialFoundChanged)
+            .onAppear {
+                restartExcludedCredentialTask()
+            }
+            .onChange(of: store.state.excludedCredentialIdFound) { _ in
+                restartExcludedCredentialTask()
+            }
+            .onDisappear {
+                excludedCredentialTask?.cancel()
+                excludedCredentialTask = nil
             }
             .toast(
                 store.binding(
@@ -119,6 +219,17 @@ private struct VaultAutofillListSearchableView: View {
                 ),
                 additionalBottomPadding: FloatingActionButton.bottomOffsetPadding,
             )
+    }
+
+    // MARK: Private methods
+
+    /// Cancels any running excluded-credential stream and starts a fresh one.
+    ///
+    /// Storing the `Task` and cancelling before restarting prevents concurrent tasks from racing on
+    /// `loadingState` when `excludedCredentialIdFound` changes between two non-nil values.
+    private func restartExcludedCredentialTask() {
+        excludedCredentialTask?.cancel()
+        excludedCredentialTask = Task { await store.perform(.excludedCredentialFoundChanged) }
     }
 
     // MARK: Private Views
@@ -148,11 +259,7 @@ private struct VaultAutofillListSearchableView: View {
                     section: section,
                     showCount: !store.state.isCreatingFido2Credential,
                 ) { item in
-                    AsyncButton {
-                        await store.perform(.vaultItemTapped(item))
-                    } label: {
-                        vaultItemRow(for: item, isLastInSection: section.items.last == item)
-                    }
+                    vaultItemRow(for: item, isLastInSection: section.items.last == item)
                 }
             }
         }
@@ -163,11 +270,7 @@ private struct VaultAutofillListSearchableView: View {
     private func cipherSimpleListView(_ items: [VaultListItem]) -> some View {
         LazyVStack(spacing: 0) {
             ForEach(items) { item in
-                AsyncButton {
-                    await store.perform(.vaultItemTapped(item))
-                } label: {
-                    vaultItemRow(for: item, isLastInSection: items.last == item)
-                }
+                vaultItemRow(for: item, isLastInSection: items.last == item)
             }
         }
         .background(SharedAsset.Colors.backgroundSecondary.swiftUIColor)
@@ -241,6 +344,7 @@ private struct VaultAutofillListSearchableView: View {
                     VaultListItemRowState(
                         iconBaseURL: state.iconBaseURL,
                         isFromExtension: true,
+                        isVfo1FoundationFeatureFlagEnabled: state.isVfo1FoundationFeatureFlagEnabled,
                         item: item,
                         hasDivider: !isLastInSection,
                         showTotpCopyButton: false,
@@ -248,7 +352,18 @@ private struct VaultAutofillListSearchableView: View {
                     )
                 },
                 mapAction: nil,
-                mapEffect: nil,
+                mapEffect: { effect in
+                    switch effect {
+                    case .accessibilityMoreOptionsActionPressed:
+                        // Unreachable: `isFromExtension: true` always hides the accessibility actions.
+                        .vaultItemTapped(item)
+                    case .morePressed:
+                        // Unreachable: `isFromExtension: true` always hides `CipherOptionsButton`.
+                        .vaultItemTapped(item)
+                    case .pressed:
+                        .vaultItemTapped(item)
+                    }
+                },
             ),
             timeProvider: timeProvider,
         )

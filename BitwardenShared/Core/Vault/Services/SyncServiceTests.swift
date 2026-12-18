@@ -17,7 +17,8 @@ class SyncServiceTests: BitwardenTestCase { // swiftlint:disable:this type_body_
     var client: MockHTTPClient!
     var clientService: MockClientService!
     var collectionService: MockCollectionService!
-    var configService: MockConfigService!
+    var errorReporter: MockErrorReporter!
+    var fillAssistRepository: MockFillAssistRepository!
     var flightRecorder: MockFlightRecorder!
     var folderService: MockFolderService!
     var keyConnectorService: MockKeyConnectorService!
@@ -42,7 +43,8 @@ class SyncServiceTests: BitwardenTestCase { // swiftlint:disable:this type_body_
         client = MockHTTPClient()
         clientService = MockClientService()
         collectionService = MockCollectionService()
-        configService = MockConfigService()
+        errorReporter = MockErrorReporter()
+        fillAssistRepository = MockFillAssistRepository()
         flightRecorder = MockFlightRecorder()
         folderService = MockFolderService()
         keyConnectorService = MockKeyConnectorService()
@@ -72,7 +74,8 @@ class SyncServiceTests: BitwardenTestCase { // swiftlint:disable:this type_body_
             cipherService: cipherService,
             clientService: clientService,
             collectionService: collectionService,
-            configService: configService,
+            errorReporter: errorReporter,
+            fillAssistRepository: fillAssistRepository,
             flightRecorder: flightRecorder,
             folderService: folderService,
             keyConnectorService: keyConnectorService,
@@ -97,7 +100,8 @@ class SyncServiceTests: BitwardenTestCase { // swiftlint:disable:this type_body_
         client = nil
         clientService = nil
         collectionService = nil
-        configService = nil
+        errorReporter = nil
+        fillAssistRepository = nil
         flightRecorder = nil
         folderService = nil
         keyConnectorService = nil
@@ -165,7 +169,6 @@ class SyncServiceTests: BitwardenTestCase { // swiftlint:disable:this type_body_
         appContextHelper.appContext = .appExtension
         client.result = .httpSuccess(testData: .syncWithCiphers)
         stateService.activeAccount = .fixture()
-        configService.featureFlagsBool[.migrateMyVaultToMyItems] = true
         policyService.getEarliestOrganizationApplyingPolicyResult[.personalOwnership] = "org-123"
         cipherService.hasPersonalCiphersResult = .success(true)
 
@@ -176,28 +179,11 @@ class SyncServiceTests: BitwardenTestCase { // swiftlint:disable:this type_body_
         XCTAssertEqual(syncServiceDelegate.migrateVaultToMyItemsOrganizationId, "org-123")
     }
 
-    /// `checkUserNeedsVaultMigration()` does not call delegate when feature flag is disabled.
-    @MainActor
-    func test_checkUserNeedsVaultMigration_featureFlagDisabled() async throws {
-        client.result = .httpSuccess(testData: .syncWithCiphers)
-        stateService.activeAccount = .fixture()
-        configService.featureFlagsBool[.migrateMyVaultToMyItems] = false
-        policyService.getEarliestOrganizationApplyingPolicyResult[.personalOwnership] = "org-123"
-        cipherService.hasPersonalCiphersResult = .success(true)
-
-        try await subject.fetchSync(forceSync: false)
-
-        XCTAssertFalse(cipherService.hasPersonalCiphersCalled)
-        XCTAssertFalse(syncServiceDelegate.migrateVaultToMyItemsCalled)
-        XCTAssertNil(syncServiceDelegate.migrateVaultToMyItemsOrganizationId)
-    }
-
     /// `checkUserNeedsVaultMigration()` does not call delegate when no organization applies the policy.
     @MainActor
     func test_checkUserNeedsVaultMigration_noOrganizationAppliesPolicy() async throws {
         client.result = .httpSuccess(testData: .syncWithCiphers)
         stateService.activeAccount = .fixture()
-        configService.featureFlagsBool[.migrateMyVaultToMyItems] = true
         policyService.getEarliestOrganizationApplyingPolicyResult[.personalOwnership] = nil
         cipherService.hasPersonalCiphersResult = .success(true)
 
@@ -213,7 +199,6 @@ class SyncServiceTests: BitwardenTestCase { // swiftlint:disable:this type_body_
     func test_checkUserNeedsVaultMigration_noPersonalVaultItems() async throws {
         client.result = .httpSuccess(testData: .syncWithCiphers)
         stateService.activeAccount = .fixture()
-        configService.featureFlagsBool[.migrateMyVaultToMyItems] = true
         policyService.getEarliestOrganizationApplyingPolicyResult[.personalOwnership] = "org-123"
         cipherService.hasPersonalCiphersResult = .success(false)
 
@@ -229,7 +214,6 @@ class SyncServiceTests: BitwardenTestCase { // swiftlint:disable:this type_body_
     func test_checkUserNeedsVaultMigration_hasPersonalVaultItems() async throws {
         client.result = .httpSuccess(testData: .syncWithCiphers)
         stateService.activeAccount = .fixture()
-        configService.featureFlagsBool[.migrateMyVaultToMyItems] = true
         policyService.getEarliestOrganizationApplyingPolicyResult[.personalOwnership] = "org-123"
         cipherService.hasPersonalCiphersResult = .success(true)
 
@@ -245,7 +229,6 @@ class SyncServiceTests: BitwardenTestCase { // swiftlint:disable:this type_body_
     func test_checkUserNeedsVaultMigration_multipleOrganizations() async throws {
         client.result = .httpSuccess(testData: .syncWithCiphers)
         stateService.activeAccount = .fixture()
-        configService.featureFlagsBool[.migrateMyVaultToMyItems] = true
         // The earliest organization to activate the policy
         policyService.getEarliestOrganizationApplyingPolicyResult[.personalOwnership] = "earliest-org"
         cipherService.hasPersonalCiphersResult = .success(true)
@@ -365,6 +348,31 @@ class SyncServiceTests: BitwardenTestCase { // swiftlint:disable:this type_body_
             XCTUnwrap(stateService.lastSyncTimeByUserId["1"]),
             timeProvider.presentTime,
         )
+    }
+
+    /// `fetchSync()` calls `syncRules()` on the fill-assist repository independently of vault sync.
+    func test_fetchSync_syncsFillAssistRules() async throws {
+        client.result = .httpSuccess(testData: .syncWithCiphers)
+        stateService.activeAccount = .fixture()
+
+        try await subject.fetchSync(forceSync: false)
+
+        XCTAssertTrue(fillAssistRepository.syncRulesCalled)
+    }
+
+    /// `fetchSync()` calls `syncRules()` even when the vault does not need syncing.
+    func test_fetchSync_syncsFillAssistRules_evenWhenVaultSyncSkipped() async throws {
+        client.result = .httpSuccess(testData: .syncWithCipher)
+        stateService.activeAccount = .fixture()
+        stateService.lastSyncTimeByUserId["1"] = try XCTUnwrap(
+            timeProvider.presentTime.addingTimeInterval(-(Constants.minimumSyncInterval - 1)),
+        )
+        keyConnectorService.userNeedsMigrationResult = .success(false)
+
+        try await subject.fetchSync(forceSync: false, isPeriodic: true)
+
+        XCTAssertTrue(client.requests.isEmpty)
+        XCTAssertTrue(fillAssistRepository.syncRulesCalled)
     }
 
     /// `fetchSync()` with `forceSync: true` performs the sync API request regardless of the
@@ -859,17 +867,16 @@ class SyncServiceTests: BitwardenTestCase { // swiftlint:disable:this type_body_
                 culture: "en-US",
                 email: "user@bitwarden.com",
                 id: "c8aa1e36-4427-11ee-be56-0242ac120002",
-                key: "key",
                 organizations: [],
+                premiumTrialEndDate: Date(year: 2027, month: 1, day: 2),
                 privateKey: "private key",
+                providerOrganizations: [],
                 securityStamp: "stamp",
             ),
         )
         XCTAssertEqual(stateService.updateProfileUserId, "1")
         XCTAssertEqual(stateService.usesKeyConnector["1"], false)
-        XCTAssertNil(stateService.accountEncryptionKeys["1"]?.accountKeys)
-        XCTAssertEqual(stateService.accountEncryptionKeys["1"]?.encryptedPrivateKey, "private key")
-        XCTAssertEqual(stateService.accountEncryptionKeys["1"]?.encryptedUserKey, "key")
+        XCTAssertEqual(stateService.accountCryptographicStates["1"], .v1(privateKey: "private key"))
     }
 
     /// `fetchSync()` updates the user's profile when it has account keys.
@@ -886,17 +893,15 @@ class SyncServiceTests: BitwardenTestCase { // swiftlint:disable:this type_body_
                 culture: "en-US",
                 email: "user@bitwarden.com",
                 id: "c8aa1e36-4427-11ee-be56-0242ac120002",
-                key: "key",
                 organizations: [],
                 privateKey: "private key",
+                providerOrganizations: [],
                 securityStamp: "stamp",
             ),
         )
         XCTAssertEqual(stateService.updateProfileUserId, "1")
         XCTAssertEqual(stateService.usesKeyConnector["1"], false)
-        XCTAssertEqual(stateService.accountEncryptionKeys["1"]?.accountKeys, .fixtureFilled())
-        XCTAssertEqual(stateService.accountEncryptionKeys["1"]?.encryptedPrivateKey, "WRAPPED_PRIVATE_KEY")
-        XCTAssertEqual(stateService.accountEncryptionKeys["1"]?.encryptedUserKey, "key")
+        XCTAssertEqual(stateService.accountCryptographicStates["1"], .fixtureV2())
     }
 
     /// `fetchSync()` notifies the sync service delegate if the user needs to be migrated to Key
@@ -1120,10 +1125,69 @@ class SyncServiceTests: BitwardenTestCase { // swiftlint:disable:this type_body_
         XCTAssertEqual(policyService.replacePoliciesUserId, "1")
     }
 
+    /// `fetchSync()` re-initializes the SDK's user crypto with the newly synced cryptographic state when the sync
+    /// response includes a V2 upgrade token and the user's vault is unlocked, e.g. after a no-logout key rotation.
+    @MainActor
+    func test_fetchSync_reinitUserCrypto() async throws {
+        client.result = .httpSuccess(testData: .syncWithUserDecryption)
+        stateService.activeAccount = .fixture()
+        stateService.accountCryptographicStates["1"] = .fixtureV2()
+
+        try await subject.fetchSync(forceSync: false)
+
+        XCTAssertEqual(
+            clientService.mockCrypto.reinitUserCryptoReceivedReq,
+            ReinitUserCryptoRequest(
+                accountCryptographicState: .fixtureV2(),
+                upgradeToken: V2UpgradeToken(
+                    wrappedUserKey1: "WRAPPED_USER_KEY_1",
+                    wrappedUserKey2: "WRAPPED_USER_KEY_2",
+                ),
+            ),
+        )
+        XCTAssertEqual(
+            flightRecorder.logMessages,
+            ["[Auth] Re-initialized user crypto after sync with V2 upgrade token"],
+        )
+    }
+
+    /// `fetchSync()` logs an error but still completes the sync if re-initializing the SDK's user crypto fails.
+    @MainActor
+    func test_fetchSync_reinitUserCrypto_error() async throws {
+        client.result = .httpSuccess(testData: .syncWithUserDecryption)
+        stateService.activeAccount = .fixture()
+        stateService.accountCryptographicStates["1"] = .fixtureV2()
+        clientService.mockCrypto.reinitUserCryptoThrowableError = BitwardenTestError.example
+
+        try await subject.fetchSync(forceSync: false)
+
+        XCTAssertTrue(clientService.mockCrypto.reinitUserCryptoCalled)
+        XCTAssertEqual(errorReporter.errors as? [BitwardenTestError], [.example])
+        XCTAssertTrue(flightRecorder.logMessages.isEmpty)
+        XCTAssertNotNil(cipherService.replaceCiphersCiphers)
+        XCTAssertEqual(syncServiceDelegate.onFetchSyncSucceededCalledWithuserId, "1")
+    }
+
+    /// `fetchSync()` does not re-initialize the SDK's user crypto when the user's vault is locked, even if the
+    /// sync response includes a V2 upgrade token.
+    @MainActor
+    func test_fetchSync_reinitUserCrypto_vaultLocked() async throws {
+        client.result = .httpSuccess(testData: .syncWithUserDecryption)
+        stateService.activeAccount = .fixture()
+        stateService.accountCryptographicStates["1"] = .fixtureV2()
+        vaultTimeoutService.isClientLocked["1"] = true
+
+        try await subject.fetchSync(forceSync: false)
+
+        XCTAssertFalse(clientService.mockCrypto.reinitUserCryptoCalled)
+        XCTAssertTrue(flightRecorder.logMessages.isEmpty)
+    }
+
     /// `fetchSync()` updates the user's master password unlock decryption options.
     func test_fetchSync_userDecryptionOptions() async throws {
         client.result = .httpSuccess(testData: .syncWithUserDecryption)
         stateService.activeAccount = .fixture()
+        stateService.accountCryptographicStates["1"] = .fixtureV2()
 
         try await subject.fetchSync(forceSync: false)
 
@@ -1135,6 +1199,25 @@ class SyncServiceTests: BitwardenTestCase { // swiftlint:disable:this type_body_
                 salt: "user@bitwarden.com",
             ),
         )
+        XCTAssertEqual(
+            stateService.v2UpgradeTokens["1"],
+            V2UpgradeToken(wrappedUserKey1: "WRAPPED_USER_KEY_1", wrappedUserKey2: "WRAPPED_USER_KEY_2"),
+        )
+    }
+
+    /// `fetchSync()` clears the user's V2 upgrade token when the sync response doesn't include one.
+    func test_fetchSync_v2UpgradeToken_absent() async throws {
+        client.result = .httpSuccess(testData: .syncWithProfileOrganizations)
+        stateService.activeAccount = .fixture()
+        stateService.v2UpgradeTokens["1"] = V2UpgradeToken(
+            wrappedUserKey1: "OLD_WRAPPED_USER_KEY_1",
+            wrappedUserKey2: "OLD_WRAPPED_USER_KEY_2",
+        )
+
+        try await subject.fetchSync(forceSync: false)
+
+        XCTAssertNil(stateService.v2UpgradeTokens["1"])
+        XCTAssertFalse(clientService.mockCrypto.reinitUserCryptoCalled)
     }
 
     /// `fetchSync()` throws an error if the request fails.
@@ -1146,6 +1229,60 @@ class SyncServiceTests: BitwardenTestCase { // swiftlint:disable:this type_body_
             try await subject.fetchSync(forceSync: false)
         }
         XCTAssertNil(syncServiceDelegate.onFetchSyncSucceededCalledWithuserId)
+    }
+
+    /// `fetchSync()` emits on `syncCompletePublisher()` once the sync succeeds.
+    func test_fetchSync_syncCompletePublisher_emitsOnSuccess() async throws {
+        client.result = .httpSuccess(testData: .syncWithCiphers)
+        stateService.activeAccount = .fixture()
+
+        var didSubscribe = false
+        var didEmitAfterSync = false
+        let publisherTask = Task {
+            var iterator = subject.syncCompletePublisher().makeAsyncIterator()
+            _ = await iterator.next() // The subject's initial replayed value, proving subscription is live.
+            didSubscribe = true
+            _ = await iterator.next() // The emission fired at the end of a successful `fetchSync()`.
+            didEmitAfterSync = true
+        }
+        defer { publisherTask.cancel() }
+        try await waitForAsync { didSubscribe }
+
+        try await subject.fetchSync(forceSync: false)
+
+        try await waitForAsync { didEmitAfterSync }
+    }
+
+    /// `fetchSync()` does not emit on `syncCompletePublisher()` if the request fails.
+    func test_fetchSync_syncCompletePublisher_doesNotEmitOnError() async throws {
+        client.result = .httpFailure()
+        stateService.activeAccount = .fixture()
+
+        var didSubscribe = false
+        var didEmit = false
+        let publisherTask = Task {
+            var iterator = subject.syncCompletePublisher().makeAsyncIterator()
+            _ = await iterator.next() // The subject's initial replayed value, proving subscription is live.
+            didSubscribe = true
+            _ = await iterator.next() // Should never resolve, since the sync fails.
+            didEmit = true
+        }
+        defer { publisherTask.cancel() }
+        try await waitForAsync { didSubscribe }
+
+        await assertAsyncThrows {
+            try await subject.fetchSync(forceSync: false)
+        }
+
+        // `fetchSync()` has already thrown by this point, so any `syncCompleteSubject.send(())` call
+        // it would have made already happened synchronously, within that same call, before it
+        // returned — there's no real-time event left to wait out. Yielding gives the scheduler a
+        // chance to run `publisherTask` and observe an already-buffered value, if one incorrectly
+        // exists, without an arbitrary wall-clock delay.
+        for _ in 0 ..< 5 {
+            await Task.yield()
+        }
+        XCTAssertFalse(didEmit)
     }
 
     func test_deleteCipher() async throws {
@@ -1254,23 +1391,9 @@ class SyncServiceTests: BitwardenTestCase { // swiftlint:disable:this type_body_
 
     // MARK: - organizationIdRequiringVaultMigration Tests
 
-    /// `organizationIdRequiringVaultMigration()` returns `nil` when the feature flag is disabled.
-    @MainActor
-    func test_organizationIdRequiringVaultMigration_featureFlagDisabled() async throws {
-        configService.featureFlagsBool[.migrateMyVaultToMyItems] = false
-        policyService.getEarliestOrganizationApplyingPolicyResult[.personalOwnership] = "org-123"
-        cipherService.hasPersonalCiphersResult = .success(true)
-
-        let result = try await subject.organizationIdRequiringVaultMigration()
-
-        XCTAssertNil(result)
-        XCTAssertFalse(cipherService.hasPersonalCiphersCalled)
-    }
-
     /// `organizationIdRequiringVaultMigration()` returns the organization ID when all conditions are met.
     @MainActor
     func test_organizationIdRequiringVaultMigration_hasPersonalVaultItems() async throws {
-        configService.featureFlagsBool[.migrateMyVaultToMyItems] = true
         policyService.getEarliestOrganizationApplyingPolicyResult[.personalOwnership] = "org-123"
         cipherService.hasPersonalCiphersResult = .success(true)
 
@@ -1283,7 +1406,6 @@ class SyncServiceTests: BitwardenTestCase { // swiftlint:disable:this type_body_
     /// `organizationIdRequiringVaultMigration()` throws when `hasPersonalCiphers()` throws.
     @MainActor
     func test_organizationIdRequiringVaultMigration_hasPersonalCiphersThrows() async throws {
-        configService.featureFlagsBool[.migrateMyVaultToMyItems] = true
         policyService.getEarliestOrganizationApplyingPolicyResult[.personalOwnership] = "org-123"
         cipherService.hasPersonalCiphersResult = .failure(BitwardenTestError.example)
 
@@ -1295,7 +1417,6 @@ class SyncServiceTests: BitwardenTestCase { // swiftlint:disable:this type_body_
     /// `organizationIdRequiringVaultMigration()` returns `nil` when no organization applies the policy.
     @MainActor
     func test_organizationIdRequiringVaultMigration_noOrganizationAppliesPolicy() async throws {
-        configService.featureFlagsBool[.migrateMyVaultToMyItems] = true
         policyService.getEarliestOrganizationApplyingPolicyResult[.personalOwnership] = nil
         cipherService.hasPersonalCiphersResult = .success(true)
 
@@ -1308,7 +1429,6 @@ class SyncServiceTests: BitwardenTestCase { // swiftlint:disable:this type_body_
     /// `organizationIdRequiringVaultMigration()` returns `nil` when user has no personal vault items.
     @MainActor
     func test_organizationIdRequiringVaultMigration_noPersonalVaultItems() async throws {
-        configService.featureFlagsBool[.migrateMyVaultToMyItems] = true
         policyService.getEarliestOrganizationApplyingPolicyResult[.personalOwnership] = "org-123"
         cipherService.hasPersonalCiphersResult = .success(false)
 
@@ -1316,6 +1436,133 @@ class SyncServiceTests: BitwardenTestCase { // swiftlint:disable:this type_body_
 
         XCTAssertNil(result)
         XCTAssertTrue(cipherService.hasPersonalCiphersCalled)
+    }
+
+    // MARK: - policiesNew fallback tests
+
+    /// `fetchSync()` replaces the user's policies with `policiesNew` when only `policiesNew` is present.
+    func test_fetchSync_policiesNew_newOnly() async throws {
+        client.result = .httpSuccess(testData: .syncWithPoliciesNewOnly)
+        stateService.activeAccount = .fixture()
+
+        try await subject.fetchSync(forceSync: true)
+
+        XCTAssertEqual(policyService.replacePoliciesPolicies.map(\.id), ["policy-new-1"])
+    }
+
+    /// `fetchSync()` replaces the user's policies with `policiesNew`, ignoring the legacy `policies`,
+    /// when both are present.
+    func test_fetchSync_policiesNew_newOverridesLegacyPolicies() async throws {
+        client.result = .httpSuccess(testData: .syncWithNewAndLegacyFields)
+        stateService.activeAccount = .fixture()
+
+        try await subject.fetchSync(forceSync: true)
+
+        XCTAssertEqual(policyService.replacePoliciesPolicies.map(\.id), ["policy-new-1"])
+    }
+
+    /// `fetchSync()` replaces the user's policies with the legacy `policies` when `policiesNew` is absent.
+    func test_fetchSync_policiesNew_absentFallsBackToLegacyPolicies() async throws {
+        client.result = .httpSuccess(testData: .syncWithPolicies)
+        stateService.activeAccount = .fixture()
+
+        try await subject.fetchSync(forceSync: true)
+
+        XCTAssertEqual(policyService.replacePoliciesPolicies.first?.id, "policy-0")
+        XCTAssertEqual(policyService.replacePoliciesPolicies.count, 4)
+    }
+
+    // MARK: - organizationsNew fallback tests
+
+    /// `fetchSync()` passes `organizationsNew` to `replaceOrganizations` when the field is present,
+    /// ignoring the legacy `profile.organizations`.
+    func test_fetchSync_organizationsNew_newOverridesLegacyOrganizations() async throws {
+        client.result = .httpSuccess(testData: .syncWithOrganizationsNew)
+        stateService.activeAccount = .fixture()
+
+        try await subject.fetchSync(forceSync: true)
+
+        XCTAssertEqual(organizationService.replaceOrganizationsOrganizations?.map(\.id), ["org-new-1"])
+    }
+
+    /// `fetchSync()` falls back to `profile.organizations` when `organizationsNew` is absent.
+    func test_fetchSync_organizationsNew_absentFallsBackToProfileOrganizations() async throws {
+        client.result = .httpSuccess(testData: .syncWithProfileOrganizations)
+        stateService.activeAccount = .fixture()
+
+        try await subject.fetchSync(forceSync: true)
+
+        // Legacy organizations from profile should be used when organizationsNew is nil.
+        XCTAssertFalse(organizationService.replaceOrganizationsOrganizations?.isEmpty ?? true)
+    }
+
+    /// `fetchSync()` calls `initializeOrganizationCrypto` with the `organizationsNew` data when present.
+    func test_fetchSync_organizationsNew_initializesOrgCryptoWithNewOrgs() async throws {
+        client.result = .httpSuccess(testData: .syncWithOrganizationsNew)
+        stateService.activeAccount = .fixture()
+        // isClientLocked defaults to false (not locked), so crypto init should be called.
+
+        try await subject.fetchSync(forceSync: true)
+
+        XCTAssertTrue(organizationService.initializeOrganizationCryptoWithOrgsCalled)
+    }
+
+    // MARK: - isProviderUser coalescing tests
+
+    /// `fetchSync()` sets `isProviderUser = false` when the org does not appear in `providerOrganizations`.
+    func test_fetchSync_isProviderUser_falseWhenNoProviderRelationship() async throws {
+        client.result = .httpSuccess(testData: .syncWithProfileOrganizations)
+        stateService.activeAccount = .fixture()
+
+        try await subject.fetchSync(forceSync: true)
+
+        let replacedOrgs = organizationService.replaceOrganizationsOrganizations ?? []
+        XCTAssertFalse(replacedOrgs.isEmpty)
+        XCTAssertTrue(replacedOrgs.allSatisfy { !$0.isProviderUser })
+    }
+
+    /// `fetchSync()` sets `isProviderUser = true` for any org that also appears in `providerOrganizations`,
+    /// including orgs where the user's member status is accepted (status = 1).
+    func test_fetchSync_isProviderUser_trueForMemberOrgWithProviderRelationship() async throws {
+        client.result = .httpSuccess(testData: .syncWithProviderOrganization)
+        stateService.activeAccount = .fixture()
+
+        try await subject.fetchSync(forceSync: true)
+
+        let replacedOrgs = organizationService.replaceOrganizationsOrganizations ?? []
+        XCTAssertEqual(replacedOrgs.count, 2)
+
+        let providerOrg = replacedOrgs.first { $0.id == "org-member-and-provider" }
+        let memberOnlyOrg = replacedOrgs.first { $0.id == "org-member-only" }
+
+        XCTAssertEqual(providerOrg?.isProviderUser, true)
+        XCTAssertEqual(memberOnlyOrg?.isProviderUser, false)
+    }
+
+    /// `fetchSync()` leaves `isProviderUser = false` for orgs not in `providerOrganizations`
+    /// even when other orgs in the same response have a provider relationship.
+    func test_fetchSync_isProviderUser_memberOnlyOrgIsNotMarkedAsProviderUser() async throws {
+        client.result = .httpSuccess(testData: .syncWithProviderOrganization)
+        stateService.activeAccount = .fixture()
+
+        try await subject.fetchSync(forceSync: true)
+
+        let replacedOrgs = organizationService.replaceOrganizationsOrganizations ?? []
+        let memberOnlyOrg = replacedOrgs.first { $0.id == "org-member-only" }
+        XCTAssertEqual(memberOnlyOrg?.isProviderUser, false)
+    }
+
+    /// `fetchSync()` does not modify any org when `providerOrganizations` is empty.
+    func test_fetchSync_isProviderUser_emptyProviderOrgListLeavesAllFalse() async throws {
+        // syncWithProfileOrganizations has providerOrganizations: [] on the profile.
+        client.result = .httpSuccess(testData: .syncWithProfileOrganizations)
+        stateService.activeAccount = .fixture()
+
+        try await subject.fetchSync(forceSync: true)
+
+        let replacedOrgs = organizationService.replaceOrganizationsOrganizations ?? []
+        XCTAssertFalse(replacedOrgs.isEmpty)
+        XCTAssertTrue(replacedOrgs.allSatisfy { !$0.isProviderUser })
     }
 }
 

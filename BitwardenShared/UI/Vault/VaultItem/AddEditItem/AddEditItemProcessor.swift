@@ -10,18 +10,37 @@ import UIKit
 ///
 @MainActor
 protocol CipherItemOperationDelegate: AnyObject {
+    /// Called after a new cipher item has been added and the add view has finished dismissing
+    /// (i.e. after `itemAdded(type:)` returns `true` and the resulting dismissal completes).
+    /// Separate from `itemAdded(type:)` because the added item's id isn't useful until the add
+    /// view is out of the way, e.g. to navigate to the item's details.
+    ///
+    /// - Parameters:
+    ///   - id: The ID of the cipher that was added.
+    ///   - type: The type of the cipher item that was added.
+    ///
+    func didFinishAddingItem(id: String, type: CipherType)
+
     /// Called when a new cipher item has been successfully added.
     ///
+    /// - Parameter type: The type of the cipher item that was added.
     /// - Returns: A boolean indicating whether the view should be dismissed. Defaults to `true`.
     ///     If `false` is returned the delegate is responsible for dismissing the view.
     ///
-    func itemAdded() -> Bool
+    func itemAdded(type: CipherType) -> Bool
 
     /// Called when the cipher item has been successfully archived.
     func itemArchived()
 
     /// Called when the cipher item has been successfully permanently deleted.
     func itemDeleted()
+
+    /// Called when the add/edit item view is being dismissed without the item having been saved.
+    ///
+    /// - Returns: A boolean indicating whether the view should be dismissed. Defaults to `true`.
+    ///     If `false` is returned the delegate is responsible for dismissing the view.
+    ///
+    func itemDismissed() -> Bool
 
     /// Called when the cipher item has been successfully restored.
     func itemRestored()
@@ -34,18 +53,23 @@ protocol CipherItemOperationDelegate: AnyObject {
 
     /// Called when a cipher item has been successfully updated.
     ///
+    /// - Parameter type: The type of the cipher item that was updated.
     /// - Returns: A boolean indicating whether the view should be dismissed. Defaults to `true`.
     ///     If `false` is returned the delegate is responsible for dismissing the view.
     ///
-    func itemUpdated() -> Bool
+    func itemUpdated(type: CipherType) -> Bool
 }
 
 extension CipherItemOperationDelegate {
-    func itemAdded() -> Bool { true }
+    func didFinishAddingItem(id _: String, type _: CipherType) {}
+
+    func itemAdded(type _: CipherType) -> Bool { true }
 
     func itemArchived() {}
 
     func itemDeleted() {}
+
+    func itemDismissed() -> Bool { true }
 
     func itemRestored() {}
 
@@ -53,7 +77,7 @@ extension CipherItemOperationDelegate {
 
     func itemUnarchived() {}
 
-    func itemUpdated() -> Bool { true }
+    func itemUpdated(type _: CipherType) -> Bool { true }
 }
 
 // MARK: - AddEditItemProcessor
@@ -68,6 +92,7 @@ final class AddEditItemProcessor: StateProcessor<// swiftlint:disable:this type_
 
     typealias Services = HasAPIService
         & HasAuthRepository
+        & HasAutofillCredentialService
         & HasBillingRepository
         & HasBillingService
         & HasCameraService
@@ -98,13 +123,21 @@ final class AddEditItemProcessor: StateProcessor<// swiftlint:disable:this type_
     /// A delegate used to communicate with the app extension.
     private weak var appExtensionDelegate: AppExtensionDelegate?
 
+    /// The task that applies a card number scanned without an expiration date once
+    /// `Constants.cardScanExpiryGracePeriod` elapses, or `nil` when no such scan is pending.
+    private(set) var cardScanGracePeriodTask: Task<Void, Never>?
+
     /// The `Coordinator` that handles navigation.
     private var coordinator: AnyCoordinator<VaultItemRoute, VaultItemEvent>
 
     /// The delegate that is notified when delete cipher item have occurred.
     private weak var delegate: CipherItemOperationDelegate?
 
-    /// The helper used to navigate to the premium upgrade flow.
+    /// Whether saving a new item should replace this view with the new item's view screen in the
+    /// same navigation stack, rather than dismissing.
+    private let navigatesToViewItemOnSave: Bool
+
+    /// The helper used to navigate to the Premium upgrade flow.
     lazy var premiumUpgradeHelper: PremiumUpgradeHelper = DefaultPremiumUpgradeHelper(
         services: services,
         coordinator: coordinator,
@@ -128,6 +161,8 @@ final class AddEditItemProcessor: StateProcessor<// swiftlint:disable:this type_
     ///   - services: The services required by this processor.
     ///   - state: The initial state for the processor.
     ///   - vaultItemActionHelper: The helper to execute vault item actions.
+    ///   - navigatesToViewItemOnSave: Whether saving a new item should replace this view with the
+    ///     new item's view screen in the same navigation stack, rather than dismissing.
     ///
     init(
         appExtensionDelegate: AppExtensionDelegate?,
@@ -136,10 +171,12 @@ final class AddEditItemProcessor: StateProcessor<// swiftlint:disable:this type_
         services: Services,
         state: AddEditItemState,
         vaultItemActionHelper: VaultItemActionHelper,
+        navigatesToViewItemOnSave: Bool = false,
     ) {
         self.appExtensionDelegate = appExtensionDelegate
         self.coordinator = coordinator
         self.delegate = delegate
+        self.navigatesToViewItemOnSave = navigatesToViewItemOnSave
         self.services = services
         self.vaultItemActionHelper = vaultItemActionHelper
 
@@ -158,6 +195,7 @@ final class AddEditItemProcessor: StateProcessor<// swiftlint:disable:this type_
         switch effect {
         case .appeared:
             await loadFeatureFlags()
+            state.isPremiumTrialActive = await services.billingService.premiumTrialState().isActive
             await showPasswordAutofillAlertIfNeeded()
             await checkIfUserHasMasterPassword()
             await checkLearnNewLoginActionCardEligibility()
@@ -176,6 +214,8 @@ final class AddEditItemProcessor: StateProcessor<// swiftlint:disable:this type_
             await fetchCipherOptions()
         case .savePressed:
             await saveItem()
+        case .scanCardButtonTapped:
+            await openCardScanner()
         case .setupTotpPressed:
             await setupTotp()
         case .deletePressed:
@@ -200,6 +240,8 @@ final class AddEditItemProcessor: StateProcessor<// swiftlint:disable:this type_
             coordinator.navigate(to: .addFolder, context: self)
         case let .authKeyVisibilityTapped(newValue):
             state.loginState.isAuthKeyVisible = newValue
+        case let .bankAccountFieldChanged(bankAccountFieldAction):
+            updateBankAccountState(&state, for: bankAccountFieldAction)
         case let .cardFieldChanged(cardFieldAction):
             updateCardState(&state, for: cardFieldAction)
         case .clearUrl:
@@ -210,6 +252,8 @@ final class AddEditItemProcessor: StateProcessor<// swiftlint:disable:this type_
             handleCustomFieldAction(action)
         case .dismissPressed:
             handleDismiss()
+        case let .driversLicenseFieldChanged(driversLicenseFieldAction):
+            updateDriversLicenseState(&state, for: driversLicenseFieldAction)
         case let .favoriteChanged(newValue):
             state.isFavoriteOn = newValue
         case let .folderChanged(newValue):
@@ -245,6 +289,8 @@ final class AddEditItemProcessor: StateProcessor<// swiftlint:disable:this type_
             state.notes = newValue
         case let .ownerChanged(newValue):
             state.owner = newValue
+        case let .passportFieldChanged(passportFieldAction):
+            updatePassportState(&state, for: passportFieldAction)
         case let .passwordChanged(newValue):
             state.loginState.password = newValue
         case .removePasskeyPressed:
@@ -252,9 +298,10 @@ final class AddEditItemProcessor: StateProcessor<// swiftlint:disable:this type_
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
                 UIAccessibility.post(notification: .announcement, argument: Localizations.passkeyRemoved)
             }
-        case let .removeUriPressed(index):
-            guard index < state.loginState.uris.count else { return }
-            state.loginState.uris.remove(at: index)
+        case let .removeUriPressed(id):
+            // Removing by ID, rather than index, means a repeated tap can't remove the next URI
+            // after the list shifts.
+            state.loginState.uris.removeAll { $0.id == id }
         case let .togglePasswordVisibilityChanged(newValue):
             state.loginState.isPasswordVisible = newValue
             if newValue, !state.configuration.isAdding {
@@ -291,23 +338,21 @@ final class AddEditItemProcessor: StateProcessor<// swiftlint:disable:this type_
     // MARK: Private Methods
 
     /// Applies a parsed card scan result to the item state, dismissing the scanner on success.
-    /// Only applies if both a card number and expiration month were detected.
+    /// Requires a card number. The expiration fields are cleared and then set only from what the
+    /// scan found, so a card with no printed expiration date leaves them empty.
     ///
     /// - Parameters:
     ///   - state: The item state to update.
     ///   - data: The parsed card data returned by the card text parser.
     private func applyCardScanResult(_ state: inout AddEditItemState, data: ScannedCardData) {
-        guard data.cardNumber != nil,
-              data.expirationMonth != nil else {
-            return
-        }
+        guard let number = data.cardNumber else { return }
 
         state.cardItemState.isCardScannerPresented = false
         state.cardItemState.shouldFocusCardholderNameAfterScan = true
-        if let number = data.cardNumber {
-            state.cardItemState.cardNumber = number
-            state.cardItemState.brand = .custom(CardComponent.Brand.detect(from: number))
-        }
+        state.cardItemState.cardNumber = number
+        state.cardItemState.brand = .custom(CardComponent.Brand.detect(from: number))
+        state.cardItemState.expirationMonth = .default
+        state.cardItemState.expirationYear = ""
         if let month = data.expirationMonth,
            let cardMonth = CardComponent.Month(rawValue: month) {
             state.cardItemState.expirationMonth = .custom(cardMonth)
@@ -327,7 +372,7 @@ final class AddEditItemProcessor: StateProcessor<// swiftlint:disable:this type_
         }
     }
 
-    /// Navigates to the premium upgrade flow. Uses the in-app upgrade path when available;
+    /// Navigates to the Premium upgrade flow. Uses the in-app upgrade path when available;
     /// otherwise opens the web vault upgrade URL as a fallback.
     ///
     private func navigateToPremiumUpgrade() async {
@@ -342,22 +387,53 @@ final class AddEditItemProcessor: StateProcessor<// swiftlint:disable:this type_
 
     /// Handles dismissing the processor.
     ///
-    /// - Parameter didAddItem: `true` if a new cipher was added or `false` if the user is
-    ///     dismissing the view without saving.
+    /// - Parameters:
+    ///   - addedItemId: The ID of the cipher that was added, when `didAddItem` is `true`.
+    ///   - didAddItem: `true` if a new cipher was added or `false` if the user is dismissing the
+    ///     view without saving.
     ///
-    private func handleDismiss(didAddItem: Bool = false) {
-        guard let appExtensionDelegate, appExtensionDelegate.isInAppExtensionSaveLoginFlow else {
-            let shouldDismiss = delegate?.itemAdded() ?? true
-            if shouldDismiss {
-                coordinator.navigate(to: .dismiss())
+    private func handleDismiss(addedItemId: String? = nil, didAddItem: Bool = false) {
+        if let appExtensionDelegate, appExtensionDelegate.isInAppExtensionSaveLoginFlow {
+            if didAddItem, let username = state.cipher.login?.username, let password = state.cipher.login?.password {
+                appExtensionDelegate.completeAutofillRequest(username: username, password: password, fields: nil)
+            } else {
+                appExtensionDelegate.didCancel()
             }
             return
         }
 
-        if didAddItem, let username = state.cipher.login?.username, let password = state.cipher.login?.password {
-            appExtensionDelegate.completeAutofillRequest(username: username, password: password, fields: nil)
+        if let credentialProviderExtensionDelegate = appExtensionDelegate as? CredentialProviderExtensionDelegate,
+           credentialProviderExtensionDelegate.isSavingPasswordCredential {
+            if didAddItem {
+                credentialProviderExtensionDelegate.completeSavePasswordRequest()
+            } else {
+                credentialProviderExtensionDelegate.didCancel()
+            }
+            return
+        }
+
+        let addedItemType = state.type
+        if didAddItem, navigatesToViewItemOnSave, let addedItemId {
+            coordinator.navigate(
+                to: .viewItem(id: addedItemId, toastTitle: addedItemType.savedToastTitle),
+                context: delegate,
+            )
+            return
+        }
+
+        let shouldDismiss = if didAddItem {
+            delegate?.itemAdded(type: addedItemType) ?? true
         } else {
-            appExtensionDelegate.didCancel()
+            delegate?.itemDismissed() ?? true
+        }
+        guard shouldDismiss else { return }
+
+        if didAddItem, let addedItemId {
+            coordinator.navigate(to: .dismiss(DismissAction(action: { [delegate] in
+                delegate?.didFinishAddingItem(id: addedItemId, type: addedItemType)
+            })))
+        } else {
+            coordinator.navigate(to: .dismiss())
         }
     }
 
@@ -490,6 +566,82 @@ final class AddEditItemProcessor: StateProcessor<// swiftlint:disable:this type_
     /// Loads the feature flags required for this processor.
     private func loadFeatureFlags() async {
         state.cardItemState.cardScannerEnabled = await services.configService.getFeatureFlag(.cardScanner)
+        state.isVfo1FoundationFeatureFlagEnabled = await services.configService.getFeatureFlag(.vfo1Foundation)
+        state.loginState.isAutotypeGAFeatureFlagEnabled = await services.configService
+            .getFeatureFlag(.windowsDesktopAutotypeGA)
+    }
+
+    /// Updates the bank account state based on the action received.
+    ///
+    /// - Parameters:
+    ///   - state: The parent `AddEditItemState` to be updated.
+    ///   - action: The `AddEditBankAccountItemAction` received.
+    private func updateBankAccountState(
+        _ state: inout AddEditItemState,
+        for action: AddEditBankAccountItemAction,
+    ) {
+        switch action {
+        case let .accountNumberChanged(accountNumber):
+            state.bankAccountItemState.accountNumber = accountNumber
+        case let .accountTypeChanged(accountType):
+            state.bankAccountItemState.accountType = accountType
+        case let .bankContactPhoneChanged(bankContactPhone):
+            state.bankAccountItemState.bankContactPhone = bankContactPhone
+        case let .bankNameChanged(bankName):
+            state.bankAccountItemState.bankName = bankName
+        case let .branchNumberChanged(branchNumber):
+            state.bankAccountItemState.branchNumber = branchNumber
+        case let .ibanChanged(iban):
+            state.bankAccountItemState.iban = iban
+        case let .nameOnAccountChanged(nameOnAccount):
+            state.bankAccountItemState.nameOnAccount = nameOnAccount
+        case let .pinChanged(pin):
+            state.bankAccountItemState.pin = pin
+        case let .routingNumberChanged(routingNumber):
+            state.bankAccountItemState.routingNumber = routingNumber
+        case let .swiftCodeChanged(swiftCode):
+            state.bankAccountItemState.swiftCode = swiftCode
+        case let .toggleAccountNumberVisibilityChanged(isVisible):
+            state.bankAccountItemState.isAccountNumberVisible = isVisible
+        case let .toggleIbanVisibilityChanged(isVisible):
+            state.bankAccountItemState.isIbanVisible = isVisible
+        case let .togglePinVisibilityChanged(isVisible):
+            state.bankAccountItemState.isPinVisible = isVisible
+        }
+    }
+
+    /// Handles a parsed card scan result. A result with an expiration date is applied at once. One
+    /// with only a card number is applied after `Constants.cardScanExpiryGracePeriod`, so an
+    /// expiration date recognized in a later frame is not lost.
+    ///
+    /// - Parameters:
+    ///   - state: The item state to update.
+    ///   - data: The parsed card data returned by the card text parser.
+    private func handleCardScanResult(_ state: inout AddEditItemState, data: ScannedCardData) {
+        guard state.cardItemState.isCardScannerPresented, data.cardNumber != nil else { return }
+
+        guard data.expirationMonth == nil, data.expirationYear == nil else {
+            cardScanGracePeriodTask?.cancel()
+            cardScanGracePeriodTask = nil
+            applyCardScanResult(&state, data: data)
+            return
+        }
+
+        // Keep a running grace period rather than restarting it, since OCR updates arrive
+        // continuously and would otherwise postpone it indefinitely.
+        guard cardScanGracePeriodTask == nil else { return }
+        cardScanGracePeriodTask = Task { [weak self] in
+            do {
+                try await Task.sleep(forSeconds: UI.duration(Constants.cardScanExpiryGracePeriod), tolerance: 0)
+            } catch {
+                // Cancelled because the scanner was dismissed or an expiration date was found.
+                return
+            }
+            // A cancellation that lands after the sleep finishes doesn't throw, so check again.
+            guard let self, !Task.isCancelled else { return }
+            cardScanGracePeriodTask = nil
+            applyCardScanResult(&self.state, data: data)
+        }
     }
 
     /// Receives an `AddEditCardItem` action from the `AddEditCardView` view's store, and updates
@@ -499,7 +651,6 @@ final class AddEditItemProcessor: StateProcessor<// swiftlint:disable:this type_
     ///   - state: The parent `AddEditCardState` to be updated.
     ///   - action: The `AddEditCardItemAction` received.
     private func updateCardState(_ state: inout AddEditItemState, for action: AddEditCardItemAction) {
-        // swiftlint:disable:previous function_body_length
         switch action {
         case let .brandChanged(brand):
             state.cardItemState.brand = brand
@@ -508,18 +659,18 @@ final class AddEditItemProcessor: StateProcessor<// swiftlint:disable:this type_
         case let .cardNumberChanged(number):
             state.cardItemState.cardNumber = number.filter(\.isNumber)
         case .cardScannerDismissed:
+            cardScanGracePeriodTask?.cancel()
+            cardScanGracePeriodTask = nil
             state.cardItemState.isCardScannerPresented = false
             state.cardItemState.shouldFocusCardholderNameAfterScan = false
         case let .cardScannerLinesUpdated(lines):
-            applyCardScanResult(&state, data: services.cardTextParser.parseCard(lines: lines))
+            handleCardScanResult(&state, data: services.cardTextParser.parseCard(lines: lines))
         case let .cardSecurityCodeChanged(code):
             state.cardItemState.cardSecurityCode = code
         case let .expirationMonthChanged(month):
             state.cardItemState.expirationMonth = month
         case let .expirationYearChanged(year):
             state.cardItemState.expirationYear = year
-        case .scanCardButtonTapped:
-            state.cardItemState.isCardScannerPresented = true
         case let .toggleCodeVisibilityChanged(isVisible):
             state.cardItemState.isCodeVisible = isVisible
             if isVisible {
@@ -542,6 +693,44 @@ final class AddEditItemProcessor: StateProcessor<// swiftlint:disable:this type_
                     )
                 }
             }
+        }
+    }
+
+    /// Receives an `AddEditDriversLicenseItem` action from the `AddEditDriversLicenseItemView` view's store, and
+    /// updates the `DriversLicenseItemState`.
+    ///
+    /// - Parameters:
+    ///   - state: The parent `AddEditItemState` to be updated.
+    ///   - action: The `AddEditDriversLicenseItemAction` received.
+    private func updateDriversLicenseState(
+        _ state: inout AddEditItemState,
+        for action: AddEditDriversLicenseItemAction,
+    ) {
+        switch action {
+        case let .dateOfBirthChanged(dateOfBirth):
+            state.driversLicenseItemState.dateOfBirth = dateOfBirth
+        case let .expirationDateChanged(expirationDate):
+            state.driversLicenseItemState.expirationDate = expirationDate
+        case let .firstNameChanged(firstName):
+            state.driversLicenseItemState.firstName = firstName
+        case let .issueDateChanged(issueDate):
+            state.driversLicenseItemState.issueDate = issueDate
+        case let .issuingAuthorityChanged(issuingAuthority):
+            state.driversLicenseItemState.issuingAuthority = issuingAuthority
+        case let .issuingCountryChanged(issuingCountry):
+            state.driversLicenseItemState.issuingCountry = issuingCountry
+        case let .issuingStateChanged(issuingState):
+            state.driversLicenseItemState.issuingState = issuingState
+        case let .lastNameChanged(lastName):
+            state.driversLicenseItemState.lastName = lastName
+        case let .licenseClassChanged(licenseClass):
+            state.driversLicenseItemState.licenseClass = licenseClass
+        case let .licenseNumberChanged(licenseNumber):
+            state.driversLicenseItemState.licenseNumber = licenseNumber
+        case let .middleNameChanged(middleName):
+            state.driversLicenseItemState.middleName = middleName
+        case let .toggleLicenseNumberVisibilityChanged(isVisible):
+            state.driversLicenseItemState.isLicenseNumberVisible = isVisible
         }
     }
 
@@ -591,6 +780,47 @@ final class AddEditItemProcessor: StateProcessor<// swiftlint:disable:this type_
             state.identityState.postalCode = postalCode
         case let .countryChanged(country):
             state.identityState.country = country
+        }
+    }
+
+    /// Receives an `AddEditPassportItem` action from the `AddEditPassportItemView` view's store, and
+    /// updates the `PassportItemState`.
+    ///
+    /// - Parameters:
+    ///   - state: The parent `AddEditItemState` to be updated.
+    ///   - action: The `AddEditPassportItemAction` received.
+    private func updatePassportState(_ state: inout AddEditItemState, for action: AddEditPassportItemAction) {
+        switch action {
+        case let .birthPlaceChanged(birthPlace):
+            state.passportItemState.birthPlace = birthPlace
+        case let .dateOfBirthChanged(dateOfBirth):
+            state.passportItemState.dateOfBirth = dateOfBirth
+        case let .expirationDateChanged(expirationDate):
+            state.passportItemState.expirationDate = expirationDate
+        case let .givenNameChanged(givenName):
+            state.passportItemState.givenName = givenName
+        case let .issueDateChanged(issueDate):
+            state.passportItemState.issueDate = issueDate
+        case let .issuingAuthorityChanged(issuingAuthority):
+            state.passportItemState.issuingAuthority = issuingAuthority
+        case let .issuingCountryChanged(issuingCountry):
+            state.passportItemState.issuingCountry = issuingCountry
+        case let .nationalIdentificationNumberChanged(nationalIdentificationNumber):
+            state.passportItemState.nationalIdentificationNumber = nationalIdentificationNumber
+        case let .nationalityChanged(nationality):
+            state.passportItemState.nationality = nationality
+        case let .passportNumberChanged(passportNumber):
+            state.passportItemState.passportNumber = passportNumber
+        case let .passportTypeChanged(passportType):
+            state.passportItemState.passportType = passportType
+        case let .sexChanged(sex):
+            state.passportItemState.sex = sex
+        case let .surnameChanged(surname):
+            state.passportItemState.surname = surname
+        case let .toggleNationalIdentificationNumberVisibilityChanged(isVisible):
+            state.passportItemState.isNationalIdentificationNumberVisible = isVisible
+        case let .togglePassportNumberVisibilityChanged(isVisible):
+            state.passportItemState.isPassportNumberVisible = isVisible
         }
     }
 
@@ -722,7 +952,9 @@ final class AddEditItemProcessor: StateProcessor<// swiftlint:disable:this type_
             coordinator.showAlert(
                 .defaultAlert(
                     title: Localizations.anErrorHasOccurred,
-                    message: Localizations.selectOneCollection,
+                    message: state.isVfo1FoundationFeatureFlagEnabled
+                        ? Localizations.youMustSelectAtLeastOneSharedFolder
+                        : Localizations.selectOneCollection,
                 ),
             )
             return
@@ -762,11 +994,29 @@ final class AddEditItemProcessor: StateProcessor<// swiftlint:disable:this type_
         }
     }
 
+    /// Adds the cipher currently in `state` to the vault.
+    ///
+    /// For a save-password request from the AutoFill extension, the added login's credential
+    /// identities are added to the identity store before returning, so the system doesn't prompt to
+    /// save the same credential again.
+    ///
+    /// - Returns: The added cipher.
+    ///
+    private func addCipher() async throws -> CipherView {
+        let addedCipher = try await services.vaultRepository.addCipher(state.cipher)
+        if let cipherId = addedCipher.id,
+           let credentialProviderExtensionDelegate = appExtensionDelegate as? CredentialProviderExtensionDelegate,
+           credentialProviderExtensionDelegate.isSavingPasswordCredential {
+            await services.autofillCredentialService.upsertCredentialsInStore(forCipherId: cipherId)
+        }
+        return addedCipher
+    }
+
     /// Adds the item currently in `state`.
     ///
     private func addItem(fido2UserVerified: Bool) async throws {
-        if let autofillAppExtensionDelegate = appExtensionDelegate as? AutofillAppExtensionDelegate,
-           autofillAppExtensionDelegate.isCreatingFido2Credential {
+        if let credentialProviderExtensionDelegate = appExtensionDelegate as? CredentialProviderExtensionDelegate,
+           credentialProviderExtensionDelegate.isCreatingFido2Credential {
             services.fido2UserInterfaceHelper.pickedCredentialForCreation(
                 result: .success(
                     CheckUserAndPickCredentialForCreationResult(
@@ -778,16 +1028,17 @@ final class AddEditItemProcessor: StateProcessor<// swiftlint:disable:this type_
             return
         }
 
-        try await services.vaultRepository.addCipher(state.cipher)
+        let addedCipher = try await addCipher()
         coordinator.hideLoadingOverlay()
-        handleDismiss(didAddItem: true)
+
+        handleDismiss(addedItemId: addedCipher.id, didAddItem: true)
         await services.reviewPromptService.trackUserAction(.addedNewItem)
     }
 
     /// Checks user verification if needed on Fido2 flows.
     private func fido2CheckUserIfNeeded() async throws -> Bool {
-        guard let autofillAppExtensionDelegate = appExtensionDelegate as? AutofillAppExtensionDelegate,
-              autofillAppExtensionDelegate.isCreatingFido2Credential,
+        guard let credentialProviderExtensionDelegate = appExtensionDelegate as? CredentialProviderExtensionDelegate,
+              credentialProviderExtensionDelegate.isCreatingFido2Credential,
               let fido2CreationOptions = services.fido2UserInterfaceHelper.fido2CreationOptions else {
             return false
         }
@@ -944,9 +1195,25 @@ final class AddEditItemProcessor: StateProcessor<// swiftlint:disable:this type_
     private func updateItem(cipherView: CipherView) async throws {
         try await services.vaultRepository.updateCipher(cipherView.updatedView(with: state))
         coordinator.hideLoadingOverlay()
-        let shouldDismissed = delegate?.itemUpdated() ?? true
+        let shouldDismissed = delegate?.itemUpdated(type: state.type) ?? true
         if shouldDismissed {
             coordinator.navigate(to: .dismiss())
+        }
+    }
+
+    /// Checks camera authorization and either opens the card scanner sheet or shows a
+    /// camera-permission-required alert with a link to iOS Settings.
+    ///
+    private func openCardScanner() async {
+        let status = await services.cameraService.checkStatusOrRequestCameraAuthorization()
+        guard status == .authorized else {
+            coordinator.showAlert(.cameraPermissionRequired { [weak self] in
+                self?.state.url = URL(string: UIApplication.openSettingsURLString)
+            })
+            return
+        }
+        await MainActor.run {
+            state.cardItemState.isCardScannerPresented = true
         }
     }
 
@@ -996,6 +1263,8 @@ extension AddEditItemProcessor: GeneratorCoordinatorDelegate {
 
 extension AddEditItemProcessor: AddEditFolderDelegate {
     func folderAdded(_ folderView: FolderView) {
+        // The new folder is selected for the item, so no toast is shown to avoid it covering the
+        // folder field in the add/edit item view.
         state.folder = .custom(folderView)
     }
 
@@ -1063,7 +1332,7 @@ extension AddEditItemProcessor: AuthenticatorKeyCaptureDelegate {
 
 extension AddEditItemProcessor: EditCollectionsProcessorDelegate {
     func didUpdateCipher() {
-        state.toast = Toast(title: Localizations.itemUpdated)
+        state.toast = Toast(title: state.type.savedToastTitle)
     }
 }
 

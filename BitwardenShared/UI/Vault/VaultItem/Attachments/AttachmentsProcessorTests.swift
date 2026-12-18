@@ -5,12 +5,15 @@ import TestHelpers
 import XCTest
 
 @testable import BitwardenShared
+@testable import BitwardenSharedMocks
 
 class AttachmentsProcessorTests: BitwardenTestCase {
     // MARK: Properties
 
+    var billingRepository: MockBillingRepository!
     var coordinator: MockCoordinator<VaultItemRoute, VaultItemEvent>!
     var errorReporter: MockErrorReporter!
+    var premiumUpgradeHelper: MockPremiumUpgradeHelper!
     var subject: AttachmentsProcessor!
     var vaultRepository: MockVaultRepository!
 
@@ -19,25 +22,31 @@ class AttachmentsProcessorTests: BitwardenTestCase {
     override func setUp() {
         super.setUp()
 
+        billingRepository = MockBillingRepository()
         coordinator = MockCoordinator()
         errorReporter = MockErrorReporter()
+        premiumUpgradeHelper = MockPremiumUpgradeHelper()
         vaultRepository = MockVaultRepository()
 
         subject = AttachmentsProcessor(
             coordinator: coordinator.asAnyCoordinator(),
             services: ServiceContainer.withMocks(
+                billingRepository: billingRepository,
                 errorReporter: errorReporter,
                 vaultRepository: vaultRepository,
             ),
             state: AttachmentsState(),
         )
+        subject.premiumUpgradeHelper = premiumUpgradeHelper
     }
 
     override func tearDown() {
         super.tearDown()
 
+        billingRepository = nil
         coordinator = nil
         errorReporter = nil
+        premiumUpgradeHelper = nil
         subject = nil
         vaultRepository = nil
     }
@@ -53,15 +62,59 @@ class AttachmentsProcessorTests: BitwardenTestCase {
         XCTAssertEqual(subject.state.fileData, data)
     }
 
-    /// `perform(_:)` with `.loadPremiumStatus` loads the premium status and displays an alert if necessary.
+    /// `perform(_:)` with `.loadPremiumStatus` shows the Premium upgrade alert if the user lacks Premium.
     @MainActor
     func test_perform_loadPremiumStatus() async throws {
+        billingRepository.isInAppUpgradeAvailableReturnValue = false
         vaultRepository.doesActiveAccountHavePremiumResult = false
 
         await subject.perform(.loadPremiumStatus)
 
         XCTAssertFalse(subject.state.hasPremium)
-        XCTAssertEqual(coordinator.alertShown.last, .defaultAlert(title: Localizations.premiumRequired))
+        XCTAssertEqual(
+            coordinator.alertShown.last,
+            .attachmentsUnavailable(isInAppUpgradeAvailable: false, action: {}),
+        )
+    }
+
+    /// `perform(_:)` with `.loadPremiumStatus` shows the Premium upgrade alert titled "Explore Premium" if the
+    /// user lacks Premium and the in-app upgrade is available.
+    @MainActor
+    func test_perform_loadPremiumStatus_inAppUpgradeAvailable() async throws {
+        billingRepository.isInAppUpgradeAvailableReturnValue = true
+        vaultRepository.doesActiveAccountHavePremiumResult = false
+
+        await subject.perform(.loadPremiumStatus)
+
+        XCTAssertFalse(subject.state.hasPremium)
+        XCTAssertEqual(
+            coordinator.alertShown.last,
+            .attachmentsUnavailable(isInAppUpgradeAvailable: true, action: {}),
+        )
+    }
+
+    /// `perform(_:)` with `.loadPremiumStatus` does not show an alert when the user has Premium.
+    @MainActor
+    func test_perform_loadPremiumStatus_hasPremium() async throws {
+        vaultRepository.doesActiveAccountHavePremiumResult = true
+
+        await subject.perform(.loadPremiumStatus)
+
+        XCTAssertTrue(subject.state.hasPremium)
+        XCTAssertNil(coordinator.alertShown.last)
+    }
+
+    /// `perform(_:)` with `.loadPremiumStatus` navigates to Premium upgrade when tapping the upgrade button.
+    @MainActor
+    func test_perform_loadPremiumStatus_tapUpgrade() async throws {
+        billingRepository.isInAppUpgradeAvailableReturnValue = false
+        vaultRepository.doesActiveAccountHavePremiumResult = false
+
+        await subject.perform(.loadPremiumStatus)
+
+        let alert = try XCTUnwrap(coordinator.alertShown.last)
+        try await alert.tapAction(title: Localizations.upgradeToPremium)
+        XCTAssertTrue(premiumUpgradeHelper.navigateToPremiumUpgradeCalled)
     }
 
     /// `perform(_:)` with `.save` saves the attachment and updates the view.
@@ -96,7 +149,7 @@ class AttachmentsProcessorTests: BitwardenTestCase {
         XCTAssertEqual(errorReporter.errors.last as? BitwardenTestError, .example)
     }
 
-    /// `perform(_:)` with `.save` displays an error if the user doesn't have premium.
+    /// `perform(_:)` with `.save` displays an error if the user doesn't have Premium.
     @MainActor
     func test_perform_save_noFile() async throws {
         subject.state.hasPremium = false
@@ -109,20 +162,19 @@ class AttachmentsProcessorTests: BitwardenTestCase {
         )
     }
 
-    /// `perform(_:)` with `.save` displays an error if the user doesn't have premium.
+    /// `perform(_:)` with `.save` shows the Premium upgrade alert if the user doesn't have Premium.
     @MainActor
     func test_perform_save_noPremium() async throws {
         subject.state.fileName = "only cool people can see this file.txt"
         subject.state.hasPremium = false
+        billingRepository.isInAppUpgradeAvailableReturnValue = false
+        vaultRepository.doesActiveAccountHavePremiumResult = false
 
         await subject.perform(.save)
 
         XCTAssertEqual(
             coordinator.alertShown.last,
-            .defaultAlert(
-                title: Localizations.anErrorHasOccurred,
-                message: Localizations.premiumRequired,
-            ),
+            .attachmentsUnavailable(isInAppUpgradeAvailable: false, action: {}),
         )
     }
 
@@ -159,6 +211,14 @@ class AttachmentsProcessorTests: BitwardenTestCase {
         try await alert.tapAction(title: Localizations.photos)
         XCTAssertEqual(coordinator.routes.last, .fileSelection(.photo))
         XCTAssertIdentical(coordinator.contexts.last as? FileSelectionDelegate, subject)
+    }
+
+    /// `receive(_:)` with `.clearURL` clears the URL from the state.
+    @MainActor
+    func test_receive_clearURL() {
+        subject.state.url = .example
+        subject.receive(.clearURL)
+        XCTAssertNil(subject.state.url)
     }
 
     /// `.receive(_:)` with `.deletePressed(_)` presents the confirm alert and deletes the attachment.

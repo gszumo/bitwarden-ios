@@ -23,6 +23,7 @@ class VaultGroupViewTests: BitwardenTestCase {
         super.setUp()
         processor = MockProcessor(
             state: VaultGroupState(
+                itemTypesUserCanCreate: CipherType.canCreateCases,
                 searchVaultFilterType: .allVaults,
                 vaultFilterType: .allVaults,
             ),
@@ -47,7 +48,7 @@ class VaultGroupViewTests: BitwardenTestCase {
     @MainActor
     func test_addItemEmptyStateButton_tap() throws {
         processor.state.loadingState = .data([])
-        let button = try subject.inspect().find(button: Localizations.newLogin)
+        let button = try subject.inspect().find(button: Localizations.addLogin)
         try button.tap()
         XCTAssertEqual(processor.dispatchedActions.last, .addItemPressed(nil))
     }
@@ -58,7 +59,7 @@ class VaultGroupViewTests: BitwardenTestCase {
         processor.state.loadingState = .data([])
         processor.state.group = .card
         processor.state.itemTypesUserCanCreate = [.login, .identity, .secureNote]
-        XCTAssertThrowsError(try subject.inspect().find(button: Localizations.newCard))
+        XCTAssertThrowsError(try subject.inspect().find(button: Localizations.addCard))
     }
 
     /// Add item floating action button is hidden when in card group and restrict item policy is enabled.
@@ -106,15 +107,15 @@ class VaultGroupViewTests: BitwardenTestCase {
         XCTAssertEqual(processor.dispatchedActions.last, .addItemPressed(.card))
     }
 
-    /// Tapping a vault item dispatches the `.itemPressed` action.
+    /// Tapping a vault item dispatches the `.itemPressed` effect.
     @MainActor
-    func test_vaultItem_tap() throws {
+    func test_vaultItem_tap() async throws {
         let item = VaultListItem.fixture(cipherListView: .fixture(name: "Item"))
         let section = VaultListSection(id: "Items", items: [item], name: Localizations.items)
         processor.state.loadingState = .data([section])
-        let button = try subject.inspect().find(button: "Item")
-        try button.tap()
-        XCTAssertEqual(processor.dispatchedActions.last, .itemPressed(item))
+        let button = try subject.inspect().find(asyncButton: "Item")
+        try await button.tap()
+        XCTAssertEqual(processor.effects.last, .itemPressed(item))
     }
 
     /// Tapping the vault item copy totp button dispatches the `.copyTOTPCode` action.

@@ -14,6 +14,7 @@ class Fido2CredentialStoreServiceTests: BitwardenTestCase { // swiftlint:disable
 
     var cipherService: MockCipherService!
     var clientService: MockClientService!
+    var configService: MockConfigService!
     var errorReporter: MockErrorReporter!
     var stateService: MockStateService!
     var subject: Fido2CredentialStoreService!
@@ -26,6 +27,7 @@ class Fido2CredentialStoreServiceTests: BitwardenTestCase { // swiftlint:disable
 
         cipherService = MockCipherService()
         clientService = MockClientService()
+        configService = MockConfigService()
         errorReporter = MockErrorReporter()
         stateService = MockStateService()
         syncService = MockSyncService()
@@ -33,6 +35,7 @@ class Fido2CredentialStoreServiceTests: BitwardenTestCase { // swiftlint:disable
         subject = Fido2CredentialStoreService(
             cipherService: cipherService,
             clientService: clientService,
+            configService: configService,
             errorReporter: errorReporter,
             stateService: stateService,
             syncService: syncService,
@@ -44,6 +47,7 @@ class Fido2CredentialStoreServiceTests: BitwardenTestCase { // swiftlint:disable
 
         cipherService = nil
         clientService = nil
+        configService = nil
         errorReporter = nil
         stateService = nil
         subject = nil
@@ -79,6 +83,45 @@ class Fido2CredentialStoreServiceTests: BitwardenTestCase { // swiftlint:disable
         XCTAssertTrue(result[0].id == "5")
     }
 
+    /// `.allCredentials()` returns v2 ciphers, whose encrypted login is `nil`, when their decrypted
+    /// list view has Fido2 credentials.
+    func test_allCredentials_v2Cipher() async throws {
+        cipherService.fetchAllCiphersResult = .success([
+            .fixture(data: "sealed-blob", id: "1", login: nil, type: .login),
+            .fixture(data: "sealed-blob", id: "2", login: nil, type: .login),
+        ])
+        clientService.mockVault.clientCiphers.decryptListWithFailuresClosure = { ciphers in
+            DecryptCipherListResult(
+                successes: ciphers.map { cipher in
+                    .fixture(id: cipher.id, type: .login(.fixture(hasFido2: cipher.id == "1")))
+                },
+                failures: [],
+            )
+        }
+
+        let result = try await subject.allCredentials()
+
+        XCTAssertEqual(result.map(\.id), ["1"])
+    }
+
+    /// `.allCredentials()` skips ciphers that fail to decrypt and returns the others.
+    func test_allCredentials_skipsUndecryptableCipher() async throws {
+        let passkeyCipher = Cipher.fixture(data: "sealed-blob", id: "1", login: nil, type: .login)
+        let brokenCipher = Cipher.fixture(id: "2", type: .login)
+        cipherService.fetchAllCiphersResult = .success([passkeyCipher, brokenCipher])
+        clientService.mockVault.clientCiphers.decryptListThrowableError = BitwardenTestError.example
+        clientService.mockVault.clientCiphers.decryptListWithFailuresClosure = { _ in
+            DecryptCipherListResult(
+                successes: [.fixture(id: "1", type: .login(.fixture(hasFido2: true)))],
+                failures: [brokenCipher],
+            )
+        }
+
+        let result = try await subject.allCredentials()
+
+        XCTAssertEqual(result.map(\.id), ["1"])
+    }
+
     /// `.allCredentials()` throws when fetching ciphers.
     func test_allCredentials_throwsFetchingCiphers() async throws {
         cipherService.fetchAllCiphersResult = .failure(BitwardenTestError.example)
@@ -88,7 +131,7 @@ class Fido2CredentialStoreServiceTests: BitwardenTestCase { // swiftlint:disable
         }
     }
 
-    /// `.allCredentials()` throws when decrypting ciphers.
+    /// `.allCredentials()` throws when decrypting the cipher list fails as a whole.
     func test_allCredentials_throwsDecryptingCiphers() async throws {
         cipherService.fetchAllCiphersResult = .success([
             .fixture(
@@ -101,7 +144,7 @@ class Fido2CredentialStoreServiceTests: BitwardenTestCase { // swiftlint:disable
                 type: .login,
             ),
         ])
-        clientService.mockVault.clientCiphers.decryptListThrowableError = BitwardenTestError.example
+        clientService.mockVault.clientCiphers.decryptListWithFailuresThrowableError = BitwardenTestError.example
 
         await assertAsyncThrows(error: BitwardenTestError.example) {
             _ = try await subject.allCredentials()
@@ -125,31 +168,30 @@ class Fido2CredentialStoreServiceTests: BitwardenTestCase { // swiftlint:disable
         syncService.needsSyncResult = .success(true)
 
         var callCount = 0
-        clientService.mockPlatform.fido2Mock.decryptFido2AutofillCredentialsMocker
-            .withResult { (cipherView: CipherView) -> [Fido2CredentialAutofillView] in
-                guard let cipherId = cipherView.id else {
-                    return []
-                }
-
-                let hasExpectedCredentialId = cipherId == expectedCipherId
-                callCount += 1
-                return [
-                    Fido2CredentialAutofillView.fixture(
-                        credentialId: hasExpectedCredentialId
-                            ? expectedCredentialId
-                            : Data(repeating: 123, count: 16),
-                        cipherId: cipherId,
-                        rpId: expectedRpId,
-                        hasCounter: true,
-                    ),
-                    Fido2CredentialAutofillView.fixture(
-                        credentialId: Data(repeating: 123, count: 16),
-                        cipherId: cipherId,
-                        rpId: "test",
-                        hasCounter: false,
-                    ),
-                ]
+        clientService.mockPlatform.mockFido2.getFido2AutofillCredentialsClosure = { cipherView in
+            guard let cipherId = cipherView.id else {
+                return []
             }
+
+            let hasExpectedCredentialId = cipherId == expectedCipherId
+            callCount += 1
+            return [
+                Fido2CredentialAutofillView.fixture(
+                    credentialId: hasExpectedCredentialId
+                        ? expectedCredentialId
+                        : Data(repeating: 123, count: 16),
+                    cipherId: cipherId,
+                    rpId: expectedRpId,
+                    hasCounter: true,
+                ),
+                Fido2CredentialAutofillView.fixture(
+                    credentialId: Data(repeating: 123, count: 16),
+                    cipherId: cipherId,
+                    rpId: "test",
+                    hasCounter: false,
+                ),
+            ]
+        }
 
         let result = try await subject.findCredentials(ids: credentialIds, ripId: expectedRpId, userHandle: nil)
 
@@ -173,27 +215,26 @@ class Fido2CredentialStoreServiceTests: BitwardenTestCase { // swiftlint:disable
         stateService.activeAccount = .fixture(profile: .fixture(userId: "user123"))
         syncService.needsSyncResult = .success(true)
 
-        clientService.mockPlatform.fido2Mock.decryptFido2AutofillCredentialsMocker
-            .withResult { cipherView in
-                guard let cipherId = cipherView.id,
-                      expectedCipherIds.contains(cipherId) else {
-                    return []
-                }
-                return [
-                    .fixture(
-                        credentialId: Data(repeating: 1, count: 16),
-                        cipherId: cipherId,
-                        rpId: expectedRpId,
-                        hasCounter: false,
-                    ),
-                    .fixture(
-                        credentialId: Data(repeating: 123, count: 16),
-                        cipherId: cipherId,
-                        rpId: "test",
-                        hasCounter: false,
-                    ),
-                ]
+        clientService.mockPlatform.mockFido2.getFido2AutofillCredentialsClosure = { cipherView in
+            guard let cipherId = cipherView.id,
+                  expectedCipherIds.contains(cipherId) else {
+                return []
             }
+            return [
+                .fixture(
+                    credentialId: Data(repeating: 1, count: 16),
+                    cipherId: cipherId,
+                    rpId: expectedRpId,
+                    hasCounter: false,
+                ),
+                .fixture(
+                    credentialId: Data(repeating: 123, count: 16),
+                    cipherId: cipherId,
+                    rpId: "test",
+                    hasCounter: false,
+                ),
+            ]
+        }
 
         let result = try await subject.findCredentials(ids: nil, ripId: expectedRpId, userHandle: nil)
 
@@ -202,6 +243,53 @@ class Fido2CredentialStoreServiceTests: BitwardenTestCase { // swiftlint:disable
         XCTAssertTrue(result[1].id == expectedCipherIds[1])
         // Verify sync was NOT performed because no credentials have counter
         XCTAssertFalse(syncService.didFetchSync)
+    }
+
+    /// `.findCredentials(ids:ripId:)` returns v2 ciphers, whose encrypted login is `nil`, when their
+    /// decrypted cipher has Fido2 credentials.
+    func test_findCredentials_v2Cipher() async throws {
+        let expectedRpId = Fido2CredentialAutofillView.defaultRpId
+        cipherService.fetchAllCiphersResult = .success([
+            .fixture(data: "sealed-blob", id: "1", login: nil, type: .login),
+            .fixture(data: "sealed-blob", id: "2", login: nil, type: .login),
+        ])
+        stateService.activeAccount = .fixture(profile: .fixture(userId: "user123"))
+        syncService.needsSyncResult = .success(false)
+
+        clientService.mockPlatform.mockFido2.getFido2AutofillCredentialsClosure = { cipherView in
+            guard let cipherId = cipherView.id, cipherId == "1" else {
+                return []
+            }
+            return [.fixture(cipherId: cipherId, rpId: expectedRpId)]
+        }
+
+        let result = try await subject.findCredentials(ids: nil, ripId: expectedRpId, userHandle: nil)
+
+        XCTAssertEqual(result.map(\.id), ["1"])
+    }
+
+    /// `.findCredentials(ids:ripId:)` skips login ciphers that fail to decrypt and returns the
+    /// passkey ciphers that decrypt.
+    func test_findCredentials_skipsUndecryptableCipher() async throws {
+        let expectedRpId = Fido2CredentialAutofillView.defaultRpId
+        cipherService.fetchAllCiphersResult = .success([
+            .fixture(data: "sealed-blob", id: "1", login: nil, type: .login),
+            .fixture(id: "2", type: .login),
+        ])
+        stateService.activeAccount = .fixture(profile: .fixture(userId: "user123"))
+        syncService.needsSyncResult = .success(false)
+        clientService.mockVault.clientCiphers.decryptClosure = { cipher in
+            guard cipher.id != "2" else { throw BitwardenTestError.example }
+            return CipherView(cipher: cipher)
+        }
+        clientService.mockPlatform.mockFido2.getFido2AutofillCredentialsClosure = { cipherView in
+            [.fixture(cipherId: cipherView.id ?? "", rpId: expectedRpId)]
+        }
+
+        let result = try await subject.findCredentials(ids: nil, ripId: expectedRpId, userHandle: nil)
+
+        XCTAssertEqual(result.map(\.id), ["1"])
+        XCTAssertEqual(errorReporter.errors as? [BitwardenTestError], [.example])
     }
 
     /// `.findCredentials(ids:ripId:)` returns empty if there are active Fido2 credentials.
@@ -223,23 +311,22 @@ class Fido2CredentialStoreServiceTests: BitwardenTestCase { // swiftlint:disable
         stateService.activeAccount = .fixture(profile: .fixture(userId: "user123"))
         syncService.needsSyncResult = .success(true)
 
-        clientService.mockPlatform.fido2Mock.decryptFido2AutofillCredentialsMocker
-            .withResult { cipherView in
-                guard let cipherId = cipherView.id else {
-                    return []
-                }
-                let hasExpectedCredentialId = cipherId == expectedCipherId
-                return [
-                    .fixture(
-                        credentialId: hasExpectedCredentialId
-                            ? Data(repeating: 1, count: 16)
-                            : Data(repeating: 123, count: 16),
-                        cipherId: cipherId,
-                        rpId: expectedRpId,
-                        hasCounter: false,
-                    ),
-                ]
+        clientService.mockPlatform.mockFido2.getFido2AutofillCredentialsClosure = { cipherView in
+            guard let cipherId = cipherView.id, cipherView.hasFido2Credentials else {
+                return []
             }
+            let hasExpectedCredentialId = cipherId == expectedCipherId
+            return [
+                .fixture(
+                    credentialId: hasExpectedCredentialId
+                        ? Data(repeating: 1, count: 16)
+                        : Data(repeating: 123, count: 16),
+                    cipherId: cipherId,
+                    rpId: expectedRpId,
+                    hasCounter: false,
+                ),
+            ]
+        }
 
         let result = try await subject.findCredentials(ids: nil, ripId: expectedRpId, userHandle: nil)
 
@@ -258,23 +345,22 @@ class Fido2CredentialStoreServiceTests: BitwardenTestCase { // swiftlint:disable
         stateService.activeAccount = .fixture(profile: .fixture(userId: "user123"))
         syncService.needsSyncResult = .success(false)
 
-        clientService.mockPlatform.fido2Mock.decryptFido2AutofillCredentialsMocker
-            .withResult { cipherView in
-                guard let cipherId = cipherView.id else {
-                    return []
-                }
-                let hasExpectedCredentialId = cipherId == expectedCipherId
-                return [
-                    .fixture(
-                        credentialId: hasExpectedCredentialId
-                            ? Data(repeating: 1, count: 16)
-                            : Data(repeating: 123, count: 16),
-                        cipherId: cipherId,
-                        rpId: expectedRpId,
-                        hasCounter: true,
-                    ),
-                ]
+        clientService.mockPlatform.mockFido2.getFido2AutofillCredentialsClosure = { cipherView in
+            guard let cipherId = cipherView.id, cipherView.hasFido2Credentials else {
+                return []
             }
+            let hasExpectedCredentialId = cipherId == expectedCipherId
+            return [
+                .fixture(
+                    credentialId: hasExpectedCredentialId
+                        ? Data(repeating: 1, count: 16)
+                        : Data(repeating: 123, count: 16),
+                    cipherId: cipherId,
+                    rpId: expectedRpId,
+                    hasCounter: true,
+                ),
+            ]
+        }
 
         let result = try await subject.findCredentials(ids: nil, ripId: expectedRpId, userHandle: nil)
 
@@ -293,23 +379,22 @@ class Fido2CredentialStoreServiceTests: BitwardenTestCase { // swiftlint:disable
         stateService.activeAccount = .fixture(profile: .fixture(userId: "user123"))
         syncService.needsSyncResult = .failure(BitwardenTestError.example)
 
-        clientService.mockPlatform.fido2Mock.decryptFido2AutofillCredentialsMocker
-            .withResult { cipherView in
-                guard let cipherId = cipherView.id else {
-                    return []
-                }
-                let hasExpectedCredentialId = cipherId == expectedCipherId
-                return [
-                    .fixture(
-                        credentialId: hasExpectedCredentialId
-                            ? Data(repeating: 1, count: 16)
-                            : Data(repeating: 123, count: 16),
-                        cipherId: cipherId,
-                        rpId: expectedRpId,
-                        hasCounter: true,
-                    ),
-                ]
+        clientService.mockPlatform.mockFido2.getFido2AutofillCredentialsClosure = { cipherView in
+            guard let cipherId = cipherView.id, cipherView.hasFido2Credentials else {
+                return []
             }
+            let hasExpectedCredentialId = cipherId == expectedCipherId
+            return [
+                .fixture(
+                    credentialId: hasExpectedCredentialId
+                        ? Data(repeating: 1, count: 16)
+                        : Data(repeating: 123, count: 16),
+                    cipherId: cipherId,
+                    rpId: expectedRpId,
+                    hasCounter: true,
+                ),
+            ]
+        }
 
         let result = try await subject.findCredentials(ids: nil, ripId: expectedRpId, userHandle: nil)
 
@@ -328,20 +413,19 @@ class Fido2CredentialStoreServiceTests: BitwardenTestCase { // swiftlint:disable
         let expectedRpId = Fido2CredentialAutofillView.defaultRpId
         setupFindCredentials(cipherIdWithFullFido2Credential: "4", expectedRpId: expectedRpId)
 
-        clientService.mockPlatform.fido2Mock.decryptFido2AutofillCredentialsMocker
-            .withResult { cipherView in
-                guard let cipherId = cipherView.id else {
-                    return []
-                }
-                return [
-                    .fixture(
-                        credentialId: Data(repeating: 1, count: 16),
-                        cipherId: cipherId,
-                        rpId: expectedRpId,
-                        hasCounter: true,
-                    ),
-                ]
+        clientService.mockPlatform.mockFido2.getFido2AutofillCredentialsClosure = { cipherView in
+            guard let cipherId = cipherView.id else {
+                return []
             }
+            return [
+                .fixture(
+                    credentialId: Data(repeating: 1, count: 16),
+                    cipherId: cipherId,
+                    rpId: expectedRpId,
+                    hasCounter: true,
+                ),
+            ]
+        }
 
         _ = try await subject.findCredentials(ids: nil, ripId: expectedRpId, userHandle: nil)
 
@@ -352,28 +436,6 @@ class Fido2CredentialStoreServiceTests: BitwardenTestCase { // swiftlint:disable
     /// `.findCredentials(ids:ripId:)` throws when fetching ciphers..
     func test_findCredentials_throwsWhenFetchingCipher() async throws {
         cipherService.fetchAllCiphersResult = .failure(BitwardenTestError.example)
-
-        await assertAsyncThrows(error: BitwardenTestError.example) {
-            _ = try await subject.findCredentials(ids: nil, ripId: "something", userHandle: nil)
-        }
-    }
-
-    /// `.findCredentials(ids:ripId:)` throws when decrypting ciphers..
-    func test_findCredentials_throwsWhenDecryptingCiphers() async throws {
-        cipherService.fetchAllCiphersResult = .success([
-            .fixture(
-                id: "1",
-                login: .fixture(
-                    fido2Credentials: [
-                        .fixture(),
-                    ],
-                ),
-                type: .login,
-            ),
-        ])
-        clientService.mockVault.clientCiphers.decryptClosure = { _ in
-            throw BitwardenTestError.example
-        }
 
         await assertAsyncThrows(error: BitwardenTestError.example) {
             _ = try await subject.findCredentials(ids: nil, ripId: "something", userHandle: nil)
@@ -393,8 +455,7 @@ class Fido2CredentialStoreServiceTests: BitwardenTestCase { // swiftlint:disable
                 type: .login,
             ),
         ])
-        clientService.mockPlatform.fido2Mock.decryptFido2AutofillCredentialsMocker
-            .throwing(BitwardenTestError.example)
+        clientService.mockPlatform.mockFido2.getFido2AutofillCredentialsThrowableError = BitwardenTestError.example
 
         await assertAsyncThrows(error: BitwardenTestError.example) {
             _ = try await subject.findCredentials(ids: nil, ripId: "something", userHandle: nil)
@@ -404,16 +465,20 @@ class Fido2CredentialStoreServiceTests: BitwardenTestCase { // swiftlint:disable
     /// `.saveCredential(cred:)` add cipher to server when no id present.
     func test_saveCredential_add() async throws {
         try await subject.saveCredential(
-            cred: EncryptionContext(encryptedFor: "1", cipher: .fixture()),
+            cred: EncryptionContext(encryptedFor: "1", encryptedByKeyId: "key-1", cipher: .fixture()),
         )
         XCTAssertTrue(cipherService.addCipherWithServerCiphers.count == 1)
+        XCTAssertEqual(cipherService.addCipherWithServerEncryptedByKeyId, "key-1")
         XCTAssertEqual(cipherService.addCipherWithServerEncryptedFor, "1")
     }
 
     /// `.saveCredential(cred:)` add cipher to server when no id present.
     func test_saveCredential_update() async throws {
-        try await subject.saveCredential(cred: EncryptionContext(encryptedFor: "1", cipher: .fixture(id: "1")))
+        try await subject.saveCredential(
+            cred: EncryptionContext(encryptedFor: "1", encryptedByKeyId: "key-1", cipher: .fixture(id: "1")),
+        )
         XCTAssertTrue(cipherService.updateCipherWithServerCiphers.count == 1)
+        XCTAssertEqual(cipherService.updateCipherWithServerEncryptedByKeyId, "key-1")
         XCTAssertEqual(cipherService.updateCipherWithServerEncryptedFor, "1")
     }
 
@@ -428,6 +493,84 @@ class Fido2CredentialStoreServiceTests: BitwardenTestCase { // swiftlint:disable
     /// `.saveCredential(cred:)` updating cipher to server throws.
     func test_saveCredential_updateThrows() async throws {
         cipherService.updateCipherWithServerResult = .failure(BitwardenTestError.example)
+        await assertAsyncThrows(error: BitwardenTestError.example) {
+            try await subject.saveCredential(cred: EncryptionContext(encryptedFor: "1", cipher: .fixture(id: "1")))
+        }
+    }
+
+    /// `.saveCredential(cred:)` decrypts the cipher and creates it with the SDK when no id is present
+    /// and the SDK cipher operations feature flag is enabled.
+    @MainActor
+    func test_saveCredential_sdkCipherOperations_add() async throws {
+        configService.featureFlagsBool[.sdkCipherOperations] = true
+        let ciphersClient = clientService.mockVault.clientCiphers
+        let cipher = Cipher.fixture(login: .fixture(fido2Credentials: [.fixture()]))
+        let cipherView = CipherView.fixture(
+            id: nil,
+            key: "cipherKey",
+            login: .fixture(fido2Credentials: [.fixture(credentialId: "credential-id")]),
+        )
+        ciphersClient.decryptClosure = { _ in cipherView }
+        ciphersClient.createReturnValue = .fixture(id: "1")
+
+        try await subject.saveCredential(
+            cred: EncryptionContext(encryptedFor: "1", encryptedByKeyId: "key-1", cipher: cipher),
+        )
+
+        XCTAssertEqual(ciphersClient.decryptReceivedCipher, cipher)
+        XCTAssertEqual(ciphersClient.createReceivedRequest, try CipherCreateRequest(cipherView: cipherView))
+        XCTAssertFalse(ciphersClient.editCalled)
+        XCTAssertTrue(cipherService.addCipherWithServerCiphers.isEmpty)
+    }
+
+    /// `.saveCredential(cred:)` decrypts the cipher and edits it with the SDK, preserving the cipher
+    /// key, when an id is present and the SDK cipher operations feature flag is enabled.
+    @MainActor
+    func test_saveCredential_sdkCipherOperations_update() async throws {
+        configService.featureFlagsBool[.sdkCipherOperations] = true
+        let ciphersClient = clientService.mockVault.clientCiphers
+        let cipher = Cipher.fixture(id: "1", login: .fixture(fido2Credentials: [.fixture()]))
+        let cipherView = CipherView.fixture(
+            id: "1",
+            key: "cipherKey",
+            login: .fixture(fido2Credentials: [.fixture(credentialId: "credential-id")]),
+        )
+        ciphersClient.decryptClosure = { _ in cipherView }
+        ciphersClient.editReturnValue = cipherView
+
+        try await subject.saveCredential(
+            cred: EncryptionContext(encryptedFor: "1", encryptedByKeyId: "key-1", cipher: cipher),
+        )
+
+        XCTAssertEqual(ciphersClient.decryptReceivedCipher, cipher)
+        XCTAssertEqual(ciphersClient.editReceivedRequest, try CipherEditRequest(cipherView: cipherView))
+        XCTAssertEqual(ciphersClient.editReceivedRequest?.key, "cipherKey")
+        XCTAssertFalse(ciphersClient.createCalled)
+        XCTAssertTrue(cipherService.updateCipherWithServerCiphers.isEmpty)
+    }
+
+    /// `.saveCredential(cred:)` throws if decrypting the cipher fails when the SDK cipher operations
+    /// feature flag is enabled.
+    @MainActor
+    func test_saveCredential_sdkCipherOperations_decryptThrows() async throws {
+        configService.featureFlagsBool[.sdkCipherOperations] = true
+        clientService.mockVault.clientCiphers.decryptThrowableError = BitwardenTestError.example
+
+        await assertAsyncThrows(error: BitwardenTestError.example) {
+            try await subject.saveCredential(cred: EncryptionContext(encryptedFor: "1", cipher: .fixture(id: "1")))
+        }
+        XCTAssertFalse(clientService.mockVault.clientCiphers.editCalled)
+        XCTAssertTrue(cipherService.updateCipherWithServerCiphers.isEmpty)
+    }
+
+    /// `.saveCredential(cred:)` throws if the SDK fails to save the cipher.
+    @MainActor
+    func test_saveCredential_sdkCipherOperations_editThrows() async throws {
+        configService.featureFlagsBool[.sdkCipherOperations] = true
+        let ciphersClient = clientService.mockVault.clientCiphers
+        ciphersClient.decryptClosure = { _ in .fixture(id: "1", login: .fixture()) }
+        ciphersClient.editThrowableError = BitwardenTestError.example
+
         await assertAsyncThrows(error: BitwardenTestError.example) {
             try await subject.saveCredential(cred: EncryptionContext(encryptedFor: "1", cipher: .fixture(id: "1")))
         }
@@ -515,7 +658,7 @@ class DebuggingFido2CredentialStoreServiceTests: BitwardenTestCase {
 
     /// `.allCredentials()` returns all credentials and reports it.
     func test_allCredentials() async throws {
-        fido2CredentialStore.allCredentialsResult = .success([.fixture()])
+        fido2CredentialStore.allCredentialsReturnValue = [.fixture()]
         let result = try await subject.allCredentials()
         XCTAssert(result.count == 1)
         XCTAssertFalse(
@@ -526,7 +669,7 @@ class DebuggingFido2CredentialStoreServiceTests: BitwardenTestCase {
 
     /// `.allCredentials()` throws and reports it.
     func test_allCredentials_throws() async throws {
-        fido2CredentialStore.allCredentialsResult = .failure(BitwardenTestError.example)
+        fido2CredentialStore.allCredentialsThrowableError = BitwardenTestError.example
         await assertAsyncThrows(error: BitwardenTestError.example) {
             _ = try await subject.allCredentials()
         }
@@ -536,7 +679,7 @@ class DebuggingFido2CredentialStoreServiceTests: BitwardenTestCase {
 
     /// `.findCredentials(ids:ripId:)` returns found credentials and reports it.
     func test_findCredentials() async throws {
-        fido2CredentialStore.findCredentialsResult = .success([.fixture()])
+        fido2CredentialStore.findCredentialsReturnValue = [.fixture()]
         let result = try await subject.findCredentials(ids: nil, ripId: "something", userHandle: nil)
         XCTAssert(result.count == 1)
         XCTAssertFalse(
@@ -547,7 +690,7 @@ class DebuggingFido2CredentialStoreServiceTests: BitwardenTestCase {
 
     /// `.findCredentials(ids:ripId:)` throws and reports it.
     func test_findCredentialsthrows() async throws {
-        fido2CredentialStore.findCredentialsResult = .failure(BitwardenTestError.example)
+        fido2CredentialStore.findCredentialsThrowableError = BitwardenTestError.example
         await assertAsyncThrows(error: BitwardenTestError.example) {
             _ = try await subject.findCredentials(ids: nil, ripId: "something", userHandle: nil)
         }
@@ -567,7 +710,7 @@ class DebuggingFido2CredentialStoreServiceTests: BitwardenTestCase {
 
     /// `.saveCredential(cred:)` throws and reports it.
     func test_saveCredential_throws() async throws {
-        fido2CredentialStore.saveCredentialError = BitwardenTestError.example
+        fido2CredentialStore.saveCredentialThrowableError = BitwardenTestError.example
         await assertAsyncThrows(error: BitwardenTestError.example) {
             try await subject.saveCredential(cred: EncryptionContext(encryptedFor: "1", cipher: .fixture(id: "1")))
         }

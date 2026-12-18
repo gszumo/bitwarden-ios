@@ -15,6 +15,7 @@ typealias Services = HasAPIService
     & HasAuthRepository
     & HasAuthService
     & HasAutofillCredentialService
+    & HasAutofillPromptService
     & HasBillingAPIService
     & HasBillingRepository
     & HasBillingService
@@ -26,6 +27,7 @@ typealias Services = HasAPIService
     & HasClientCertificateService
     & HasClientService
     & HasConfigService
+    & HasDebugStateService
     & HasDeviceAPIService
     & HasDeviceAuthKeyService
     & HasEnvironmentService
@@ -37,6 +39,8 @@ typealias Services = HasAPIService
     & HasFido2CredentialStore
     & HasFido2UserInterfaceHelper
     & HasFileAPIService
+    & HasFillAssistAPIService
+    & HasFillAssistRepository
     & HasFlightRecorder
     & HasGeneratorRepository
     & HasImportCiphersRepository
@@ -49,6 +53,7 @@ typealias Services = HasAPIService
     & HasPasteboardService
     & HasPendingAppIntentActionMediator
     & HasPolicyService
+    & HasPremiumStatusService
     & HasRehydrationHelper
     & HasReviewPromptService
     & HasSearchProcessorMediatorFactory
@@ -148,6 +153,13 @@ protocol HasAuthService {
 protocol HasAutofillCredentialService {
     /// /// The service which manages the ciphers exposed to the system for AutoFill suggestions..
     var autofillCredentialService: AutofillCredentialService { get }
+}
+
+/// Protocol for an object that provides an `AutofillPromptService`.
+///
+protocol HasAutofillPromptService {
+    /// The service that tracks whether autofill is on and whether to prompt the user to turn it on.
+    var autofillPromptService: AutofillPromptService { get }
 }
 
 /// Protocol for an object that provides a `BillingAPIService`.
@@ -277,6 +289,20 @@ protocol HasFileAPIService {
     var fileAPIService: FileAPIService { get }
 }
 
+/// Protocol for an object that provides a `FillAssistAPIService`.
+///
+protocol HasFillAssistAPIService {
+    /// The service used by the application to make Fill-Assist API requests.
+    var fillAssistAPIService: FillAssistAPIService { get }
+}
+
+/// Protocol for an object that provides a `FillAssistRepository`.
+///
+protocol HasFillAssistRepository {
+    /// The repository used by the application to manage fill-assist data.
+    var fillAssistRepository: FillAssistRepository { get }
+}
+
 /// Protocol for an object that provides a `GeneratorRepository`.
 ///
 protocol HasGeneratorRepository {
@@ -345,6 +371,13 @@ protocol HasPendingAppIntentActionMediator {
 protocol HasPolicyService {
     /// The service for managing the polices for the user.
     var policyService: PolicyService { get }
+}
+
+/// Protocol for an object that provides a `PremiumStatusService`.
+///
+protocol HasPremiumStatusService {
+    /// The service used to determine whether an account has access to Premium features.
+    var premiumStatusService: PremiumStatusService { get }
 }
 
 /// Protocol for an object that provides a `RehydrationHelper`.

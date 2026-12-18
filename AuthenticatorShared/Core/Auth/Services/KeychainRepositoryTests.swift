@@ -31,7 +31,7 @@ struct KeychainRepositoryTests {
 
         #expect(result == "secret-value")
 
-        let actualReceivedItem = keychainServiceFacade.getValueReceivedItem as? AuthenticatorKeychainItem
+        let actualReceivedItem = keychainServiceFacade.getValueReceivedArguments?.item as? AuthenticatorKeychainItem
         let expectedReceivedItem = AuthenticatorKeychainItem.secretKey(userId: "user-1")
         #expect(actualReceivedItem == expectedReceivedItem)
     }
@@ -102,7 +102,7 @@ struct KeychainRepositoryTests {
 
         #expect(result == "biometric-key")
 
-        let actualReceivedItem = keychainServiceFacade.getValueReceivedItem as? AuthenticatorKeychainItem
+        let actualReceivedItem = keychainServiceFacade.getValueReceivedArguments?.item as? AuthenticatorKeychainItem
         let expectedReceivedItem = AuthenticatorKeychainItem.biometrics(userId: "user-1")
         #expect(actualReceivedItem == expectedReceivedItem)
     }
@@ -139,5 +139,19 @@ struct KeychainRepositoryTests {
         await #expect(throws: expectedError) {
             try await subject.setUserBiometricAuthKey(userId: "user-1", value: "biometric-key")
         }
+    }
+
+    /// `userBiometricAuthKeyExists(userId:)` returns the result from the façade.
+    @Test
+    func userBiometricAuthKeyExists_returnsFromFacade() async {
+        keychainServiceFacade.containsValueReturnValue = true
+
+        let result = await subject.userBiometricAuthKeyExists(userId: "user-1")
+
+        #expect(result == true)
+
+        let actualReceivedItem = keychainServiceFacade.containsValueReceivedItem as? AuthenticatorKeychainItem
+        let expectedReceivedItem = AuthenticatorKeychainItem.biometrics(userId: "user-1")
+        #expect(actualReceivedItem == expectedReceivedItem)
     }
 }

@@ -13,6 +13,35 @@ extension CipherView {
 
     // MARK: Methods
 
+    /// Creates a `BankAccountItemState` representation of the cipher.
+    ///
+    /// This function converts the `bankAccount` information of the cipher into a
+    /// `BankAccountItemState`, which is used to manage and display bank account data in the UI.
+    ///
+    /// - Returns: A `BankAccountItemState` representing the bank account information of the cipher.
+    ///
+    func bankAccountItemState() -> BankAccountItemState {
+        guard let bankAccount else { return BankAccountItemState() }
+        return BankAccountItemState(
+            accountNumber: bankAccount.accountNumber ?? "",
+            accountType: {
+                guard let accountType = bankAccount.accountType,
+                      let value = BankAccountType(rawValue: accountType) else {
+                    return .default
+                }
+                return .custom(value)
+            }(),
+            bankContactPhone: bankAccount.bankContactPhone ?? "",
+            bankName: bankAccount.bankName ?? "",
+            branchNumber: bankAccount.branchNumber ?? "",
+            iban: bankAccount.iban ?? "",
+            nameOnAccount: bankAccount.nameOnAccount ?? "",
+            pin: bankAccount.pin ?? "",
+            routingNumber: bankAccount.routingNumber ?? "",
+            swiftCode: bankAccount.swiftCode ?? "",
+        )
+    }
+
     /// Creates a `CardItemState` representation of the cipher.
     ///
     /// This function converts the `card` information of the cipher into a `CardItemState`, which
@@ -46,6 +75,31 @@ extension CipherView {
                 return result
             }(),
             expirationYear: card.expYear ?? "",
+        )
+    }
+
+    /// Creates a `DriversLicenseItemState` representation of the cipher.
+    ///
+    /// This function converts the `driversLicense` information of the cipher into a
+    /// `DriversLicenseItemState`, which is used to manage and display driver's license data in the
+    /// UI.
+    ///
+    /// - Returns: A `DriversLicenseItemState` representing the driver's license information of the cipher.
+    ///
+    func driversLicenseItemState() -> DriversLicenseItemState {
+        guard let driversLicense else { return DriversLicenseItemState() }
+        return DriversLicenseItemState(
+            dateOfBirth: driversLicense.dateOfBirth,
+            expirationDate: driversLicense.expirationDate,
+            firstName: driversLicense.firstName ?? "",
+            issueDate: driversLicense.issueDate,
+            issuingAuthority: driversLicense.issuingAuthority ?? "",
+            issuingCountry: driversLicense.issuingCountry ?? "",
+            issuingState: driversLicense.issuingState ?? "",
+            lastName: driversLicense.lastName ?? "",
+            licenseClass: driversLicense.licenseClass ?? "",
+            licenseNumber: driversLicense.licenseNumber ?? "",
+            middleName: driversLicense.middleName ?? "",
         )
     }
 
@@ -116,6 +170,32 @@ extension CipherView {
         )
     }
 
+    /// Creates a `PassportItemState` representation of the cipher.
+    ///
+    /// This function converts the `passport` information of the cipher into a `PassportItemState`,
+    /// which is used to manage and display passport data in the UI.
+    ///
+    /// - Returns: A `PassportItemState` representing the passport information of the cipher.
+    ///
+    func passportItemState() -> PassportItemState {
+        guard let passport else { return PassportItemState() }
+        return PassportItemState(
+            birthPlace: passport.birthPlace ?? "",
+            dateOfBirth: passport.dateOfBirth,
+            expirationDate: passport.expirationDate,
+            givenName: passport.givenName ?? "",
+            issueDate: passport.issueDate,
+            issuingAuthority: passport.issuingAuthority ?? "",
+            issuingCountry: passport.issuingCountry ?? "",
+            nationalIdentificationNumber: passport.nationalIdentificationNumber ?? "",
+            nationality: passport.nationality ?? "",
+            passportNumber: passport.passportNumber ?? "",
+            passportType: passport.passportType ?? "",
+            sex: passport.sex ?? "",
+            surname: passport.surname ?? "",
+        )
+    }
+
     /// Creates an `SSHKeyItemState` representation of the cipher.
     ///
     /// This function converts the `sshKey` information of the cipher into an `SSHKeyItemState`,
@@ -146,34 +226,36 @@ extension CipherView {
         var loginState = addEditState.loginState
 
         // Update the password updated date and the password history if the password has changed.
-        var passwordHistory = passwordHistory
+        var newPasswordHistory = [PasswordHistoryView]()
         let lastUsedDate = timeProvider.presentTime
         if addEditState.type == .login,
            let previousPassword = login?.password,
            addEditState.loginState.password != previousPassword {
             loginState.passwordUpdatedDate = lastUsedDate
-
-            // Update the password history list.
-            let newPasswordHistoryView = PasswordHistoryView(password: previousPassword, lastUsedDate: lastUsedDate)
-            if passwordHistory == nil {
-                passwordHistory = [newPasswordHistoryView]
-            } else {
-                passwordHistory!.append(newPasswordHistoryView)
-            }
+            newPasswordHistory.append(PasswordHistoryView(password: previousPassword, lastUsedDate: lastUsedDate))
         }
 
         // Map new fields
         let newFields = mapToCustomFieldViews(from: addEditState.customFieldsState.customFields)
 
-        passwordHistory = updatePasswordHistoryWithHiddenFields(
-            passwordHistory: passwordHistory,
+        newPasswordHistory += passwordHistoryForChangedHiddenFields(
             oldFields: fields,
             newFields: newFields,
             lastUsedDate: lastUsedDate,
         )
 
-        // Cap the size of the password history list to 5.
-        passwordHistory = passwordHistory?.suffix(5)
+        // Password history is stored newest-first. When new entries are added, sort the existing
+        // history by date so that history in either order is normalized, prepend the new entries,
+        // then cap the list so the oldest entries are dropped. The new entries are prepended rather
+        // than sorted with the existing history so they're always kept, even if an existing entry
+        // has a later date (e.g. clock skew between devices).
+        var passwordHistory = passwordHistory
+        if !newPasswordHistory.isEmpty {
+            let existingPasswordHistory = (passwordHistory ?? []).sorted { $0.lastUsedDate > $1.lastUsedDate }
+            passwordHistory = Array(
+                (newPasswordHistory + existingPasswordHistory).prefix(Constants.maxCipherPasswordHistoryCount),
+            )
+        }
 
         // Return the updated cipher.
         return CipherView(
@@ -190,6 +272,11 @@ extension CipherView {
             card: (addEditState.type == .card) ? addEditState.cardItemState.cardView : nil,
             secureNote: (addEditState.type == .secureNote) ? secureNote : nil,
             sshKey: (addEditState.type == .sshKey) ? sshKey : nil,
+            bankAccount: (addEditState.type == .bankAccount) ? addEditState.bankAccountItemState.bankAccountView : nil,
+            driversLicense: (addEditState.type == .driversLicense)
+                ? addEditState.driversLicenseItemState.driversLicenseView
+                : nil,
+            passport: (addEditState.type == .passport) ? addEditState.passportItemState.passportView : nil,
             favorite: addEditState.isFavoriteOn,
             reprompt: addEditState.isMasterPasswordRePromptOn ? .password : .none,
             organizationUseTotp: organizationUseTotp,
@@ -205,19 +292,25 @@ extension CipherView {
             deletedDate: deletedDate,
             revisionDate: revisionDate,
             archivedDate: archivedDate,
+            partial: partial,
         )
     }
 
-    private func updatePasswordHistoryWithHiddenFields(
-        passwordHistory: [PasswordHistoryView]?,
+    /// Returns password history entries for any hidden fields whose values were changed or removed.
+    ///
+    /// - Parameters:
+    ///   - oldFields: The cipher's fields before the update.
+    ///   - newFields: The cipher's fields after the update.
+    ///   - lastUsedDate: The date to use for the password history entries.
+    /// - Returns: The password history entries for the changed or removed hidden fields.
+    ///
+    private func passwordHistoryForChangedHiddenFields(
         oldFields: [FieldView]?,
         newFields: [FieldView]?,
         lastUsedDate: Date,
-    ) -> [PasswordHistoryView]? {
-        guard let oldFields else {
-            return passwordHistory
-        }
-        let newPasswordHistoryFields: [PasswordHistoryView] = oldFields
+    ) -> [PasswordHistoryView] {
+        guard let oldFields else { return [] }
+        return oldFields
             .filter { field in
                 FieldType(fieldType: field.type) == FieldType.hidden &&
                     !field.name.isEmptyOrNil &&
@@ -229,13 +322,6 @@ extension CipherView {
                     lastUsedDate: lastUsedDate,
                 )
             }
-        guard !newPasswordHistoryFields.isEmpty else {
-            return passwordHistory
-        }
-        guard let passwordHistory else {
-            return newPasswordHistoryFields
-        }
-        return passwordHistory + newPasswordHistoryFields
     }
 
     /// Maps the array of `CustomFieldState` into the an array of `FieldView`.
@@ -364,6 +450,9 @@ extension CipherView {
             card: card,
             secureNote: secureNote,
             sshKey: sshKey,
+            bankAccount: bankAccount,
+            driversLicense: driversLicense,
+            passport: passport,
             favorite: favorite,
             reprompt: reprompt,
             organizationUseTotp: organizationUseTotp,
@@ -379,6 +468,7 @@ extension CipherView {
             deletedDate: deletedDate,
             revisionDate: revisionDate,
             archivedDate: archivedDate,
+            partial: partial,
         )
     }
 }

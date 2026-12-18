@@ -6,8 +6,14 @@
 "Bitwarden" = "Bitwarden";
 "Cancel" = "Ləğv et";
 "Copy" = "Kopyala";
+"CopyLicenseNumber" = "Sür. vəsiqəsi nömrəsini kopyala";
+"CopyPassportNumber" = "Pasport nömrəsini kopyala";
+"CopyPassphrase" = "Keçid ifadəsini kopyala";
 "CopyPassword" = "Parolu kopyala";
 "CopyUsername" = "İstifadəçi adını kopyala";
+"UseThisPassphrase" = "Bu keçid ifadəsini istifadə et";
+"UseThisPassword" = "Bu parolu istifadə et";
+"UseThisUsername" = "Bu istifadəçi adını istifadə et";
 "Delete" = "Sil";
 "DeleteAll" = "Hamısını sil";
 "Deleting" = "Silinir…";
@@ -24,6 +30,8 @@
 "FolderNone" = "Qovluq yoxdur";
 "Folders" = "Qovluqlar";
 "FolderUpdated" = "Qovluq saxlanıldı";
+"MyFolder" = "Qovluğum";
+"MyFolders" = "Qovluqlarım";
 "InternetConnectionRequiredMessage" = "Davam etməzdən əvvəl lütfən internetə bağlanın.";
 "InternetConnectionRequiredTitle" = "İnternet bağlantısı tələb olunur";
 "InvalidMasterPassword" = "Yararsız ana parol. Yenidən sınayın.";
@@ -37,9 +45,11 @@
 "RemoveAccount" = "Hesabı sil";
 "RemoveAccountConfirmation" = "Bu istifadəçini xaric etmək istədiyinizə əminsiniz?";
 "AccountAlreadyAdded" = "Hesab artıq əlavə edildi";
+"AccountCreationRestricted" = "Hesab yaratma məhdudlaşdırılıb";
+"XOnlyAllowsInvitedUsersToCreateAccounts" = "%1$@, yalnız dəvət edilən istifadəçilərin hesab yaratmasına icazə verir.";
 "SwitchToAlreadyAddedAccountConfirmation" = "Buna indi keçmək istəyirsiniz?";
 "MasterPassword" = "Ana parol";
-"MoreOptions" = "Daha çox seçim";
+"MoreOptions" = "Daha çox seçənək";
 "MyVault" = "Seyfim";
 "Name" = "Ad";
 "No" = "Xeyr";
@@ -47,9 +57,11 @@
 "OK" = "Oldu";
 "Password" = "Parol";
 "Save" = "Saxla";
+/* Action to move a vault item to another vault; used as a button label, menu item, and screen title. */
 "Move" = "Daşı";
 "Saving" = "Saxlanılır…";
 "Settings" = "Ayarlar";
+"ShowNextCode" = "Növbəti kodu göstər";
 "ItemDeleted" = "Element silindi";
 "Submit" = "Göndər";
 "UseFingerprintToUnlock" = "Kilidi açmaq üçün barmaq izi istifadə et";
@@ -58,8 +70,8 @@
 "UseTheGeneratorToCreateASecurePasswordPassphrasesAndUsernames" = "Güvənli parollar, keçid ifadələri və istifadəçi adları yaratmaq üçün yaradıcını istifadə edin.";
 "PassphrasesAreOftenEasierToRememberDescriptionLong" = "Keçid ifadələri, adətən təsadüfi parollardan daha asan xatırlanır və yazılır. TV-nizdəki bir yayım xidməti kimi avto-doldurma özəlliyinin əlçatan olmadığı hesablara giriş edərkən faydalıdır.";
 "UniqueUsernamesAddAnExtraLayerOfSecurityAndCanHelpPreventHackersFromFindingYourAccounts" = "Unikal istifadəçi adları, ekstra bir təhlükəsiz qatı əlavə edir və hakerlərin hesablarınızı tapmasını önləməyə kömək edə bilər.";
-"UseTheseOptionsToAdjustYourPasswordToMeetYourAccountWebsitesRequirements" = "Bu seçimləri istifadə edərək parolunuzu, hesab veb saytınızın tələblərinə uyğun ayarlaya bilərsiniz.";
-"AfterYouSaveYourNewPasswordToBitwardenDontForgetToUpdateItOnYourAccountWebsite" = "Yeni parolunuzu Bitwarden-də saxladıqdan sonra, onu hesabınızın veb saytında güncəlləməyi unutmayın.";
+"UseTheseOptionsToAdjustYourPasswordToMeetYourAccountWebsitesRequirements" = "Bu seçənəkləri istifadə edərək parolunuzu, hesabınızın veb-sayt tələblərinə uyğun ayarlaya bilərsiniz.";
+"AfterYouSaveYourNewPasswordToBitwardenDontForgetToUpdateItOnYourAccountWebsite" = "Yeni parolunuzu Bitwarden-də saxladıqdan sonra, onu hesabınızın veb-saytında güncəlləməyi unutmayın.";
 "YouMustAddAWebAddressToUseAutofillToAccessThisAccount" = "Avto-doldurmanı istifadə edərək bu hesaba erişmək üçün bir veb ünvan əlavə etməlisiniz.";
 "Username" = "İstifadəçi adı";
 "ValidationFieldRequired" = "%1$@ xanası lazımlıdır.";
@@ -68,7 +80,7 @@
 "VerifyPIN" = "PIN-i doğrula";
 "Version" = "Versiya";
 "View" = "Bax";
-"Website" = "Veb sayt";
+"Website" = "Veb-sayt";
 "Yes" = "Bəli";
 "Account" = "Hesab";
 "StepOfStep" = "%1$d/%2$d";
@@ -85,13 +97,13 @@
 "ReactivateAppExtension" = "Tətbiq uzantısını təkrar aktivləşdir";
 "ExtensionAlmostDone" = "Demək olar ki, hazırdır!";
 "ExtensionEnable" = "Tətbiq uzantısını aktivləşdir";
-"ExtensionInSafari" = "Safari-də paylaş ikonunu istifadə edərək Bitwarden-i tapın (ipucu: menyunun alt sətrində sağa sürüşdürün).";
+"ExtensionInSafari" = "Safari-də paylaş simgəsini istifadə edərək Bitwarden-i tapın (ipucu: menyunun alt sətrində sağa sürüşdürün).";
 "ExtensionInstantAccess" = "Parollarınıza dərhal erişin!";
 "ExtensionReady" = "Giriş etmək üçün hazırsınız!";
 "ExtensionSetup" = "Giriş məlumatlarınıza artıq Safari, Chrome və digər dəstəklənən tətbiqlərdən asanlıqla erişə bilərsiniz.";
-"ExtensionSetup2" = "Safari və Chrome-da paylaş ikonunu istifadə edərək Bitwarden-i tapın (ipucu: paylaşma menyusunun alt sətrində sağa sürüşdürün).";
-"ExtensionTapIcon" = "Uzantını başlatmaq üçün menyudakı Bitwarden ikonuna toxunun.";
-"ExtensionTurnOn" = "Safari və digər tətbiqlərdə Bitwarden-i işə salmaq üçün menyunun alt sətrindəki “daha çox” ikonuna toxunun.";
+"ExtensionSetup2" = "Safari və Chrome-da paylaş simgəsini istifadə edərək Bitwarden-i tapın (ipucu: paylaşma menyusunun alt sətrində sağa sürüşdürün).";
+"ExtensionTapIcon" = "Uzantını başlatmaq üçün menyudakı Bitwarden simgəsinə toxunun.";
+"ExtensionTurnOn" = "Safari və digər tətbiqlərdə Bitwarden-i işə salmaq üçün menyunun alt sətrindəki “daha çox” simgəsinə toxunun.";
 "Favorite" = "Sevimli";
 "Fingerprint" = "Barmaq izi";
 "GeneratePassword" = "Parol yarat";
@@ -111,17 +123,16 @@
 "MinSpecial" = "Minimum simvol";
 "Never" = "Heç vaxt";
 "NoItems" = "Seyfinizdə heç bir element yoxdur.";
-"NoItemsTap" = "Seyfinizdə bu veb sayt/tətbiq üçün heç bir element yoxdur. Əlavə etmək üçün toxunun.";
+"NoItemsTap" = "Seyfinizdə bu veb-sayt/tətbiq üçün heç bir element yoxdur. Əlavə etmək üçün toxunun.";
 "NoUsernamePasswordConfigured" = "Bu hesaba aid istifadəçi adı və ya parol yoxdur.";
 "OKGotIt" = "Oldu, anladım!";
-"Options" = "Seçimlər";
+"Options" = "Seçənəklər";
 "Other" = "Digər";
 "PasswordHint" = "Parol məsləhəti";
 "PasswordHintAlert" = "Sizə ana parol ipucunuz olan bir e-poçt göndərdik.";
 "PasswordOverrideAlert" = "Hazırkı parolun üzərinə yazmaq istədiyinizə əminsiniz?";
 "PushNotificationAlert" = "Bitwarden, ani bildirişləri istifadə edərək seyfinizi avtomatik olaraq sinxron tutur. Mümkün olan ən yaxşı təcrübə üçün, sizdən ani bildirişlərə icazə vermək istənildikdə lütfən istək pəncərəsində “İcazə ver”i seçin.";
 "Security" = "Təhlükəsizlik";
-"Select" = "Seçin";
 "ItemUpdated" = "Element saxlanıldı";
 "Submitting" = "Təqdim olunur…";
 "Syncing" = "Sinxronlaşdırılır…";
@@ -142,7 +153,7 @@
 "NoItemsForUri" = "Seyfinizdə %1$@ üçün heç bir element yoxdur.";
 "Off" = "Bağlı";
 "On" = "Açıq";
-"Autofill" = "Avto-doldur";
+"Autofill" = "Avto-doldurma";
 "AutofillEnabled" = "Avto-doldurma fəaldır";
 "MatchingItems" = "Uyuşan elementlər";
 "Search" = "Axtar";
@@ -174,7 +185,6 @@
 "CopyTotp" = "TOTP-ni kopyala";
 "CopyTotpAutomaticallyDescription" = "Bir giriş prosesinin kimlik doğrulayıcı açarı varsa, giriş məlumatlarını avto-doldurduğunuz zaman TOTP doğrulama kodunu kopyalayın.";
 "CopyTotpAutomatically" = "TOTP-ni avtomatik kopyala";
-"PremiumRequired" = "Bu özəlliyi istifadə etmək üçün premium üzvlük lazımdır.";
 "AttachementAdded" = "Qoşma əlavə edildi";
 "AttachmentDeleted" = "Qoşma silindi";
 "ChooseFile" = "Fayl seç";
@@ -195,11 +205,18 @@
 "CustomFields" = "Özəl xanalar";
 "CopyNumber" = "Nömrəni kopyala";
 "CopySecurityCode" = "Təhlükəsizlik kodunu kopyala";
+"CopyAccountNumber" = "Hesab nömrəsini kopyala";
+"CopyRoutingNumber" = "Yönləndirmə nömrəsini kopyala";
 "Number" = "Nömrə";
 "SecurityCode" = "Təhlükəsizlik kodu";
+"AccountNumber" = "Hesab nömrəsi";
+"RoutingNumber" = "Yönləndirmə nömrəsi";
+"TypeBankAccount" = "Bank hesabı";
 "TypeCard" = "Kart";
 "TypeIdentity" = "Kimlik";
+"TypeLicense" = "Sür. vəsiqəsi";
 "TypeLogin" = "Giriş";
+"TypePassport" = "Pasport";
 "TypeSecureNote" = "Güvənli qeyd";
 "Address1" = "Ünvan 1";
 "Address2" = "Ünvan 2";
@@ -208,7 +225,6 @@
 "August" = "Avqust";
 "Brand" = "Brend";
 "CardholderName" = "Kart sahibinin adı";
-"WeFoundMultipleMatchesChooseTheCorrectOne" = "We found multiple matches. Choose the correct one.";
 "CityTown" = "Şəhər/Rayon";
 "Company" = "Şirkət";
 "Country" = "Ölkə";
@@ -223,7 +239,7 @@
 "June" = "İyun";
 "LastName" = "Soyad";
 "FullName" = "Tam ad";
-"LicenseNumber" = "Lisenziya nömrəsi";
+"LicenseNumber" = "Sür. vəsiqəsi nömrəsi";
 "March" = "Mart";
 "May" = "May";
 "MiddleName" = "Orta ad";
@@ -242,12 +258,18 @@
 "ZipPostalCode" = "Zip/ Poçt kodu";
 "Address" = "Ünvan";
 "Expiration" = "Bitmə vaxtı";
-"ShowWebsiteIcons" = "Veb sayt ikonlarını göstər";
+"ShowWebsiteIcons" = "Veb-sayt simgələrini göstər";
 "ShowWebsiteIconsDescription" = "Hər girişin yanında tanına bilən təsvir göstər.";
-"IconsUrl" = "İkon server URL-si";
+"IconsUrl" = "Simgə server URL-si";
 "AutofillWithBitwarden" = "Bitwarden ilə avto-doldurma";
+/* Section header and screen title for viewing/managing a cipher's collections. */
 "Collections" = "Kolleksiyalar";
+/* Section header and screen title for viewing/managing a cipher's shared folders. */
+"SharedFolders" = "Paylaşılan qovluqlar";
+/* Empty state message shown when a collection has no items. */
 "NoItemsCollection" = "Bu kolleksiyada heç bir element yoxdur";
+/* Empty state message shown when a shared folder has no items. */
+"ThereAreNoItemsInThisSharedFolder" = "Bu paylaşılan qovluqda heç bir element yoxdur";
 "NoItemsFolder" = "Bu qovluqda heç bir element yoxdur";
 "NoItemsTrash" = "Tullantı qutusunda heç bir element yoxdur.";
 "FaceID" = "Face ID";
@@ -267,12 +289,13 @@
 "RegEx" = "Müntəzəm ifadə";
 "StartsWith" = "Başlayır";
 "MatchDetection" = "Uyuşmanı aşkarlama";
+/* Field label on the Move screen shown when the "vfo1-foundation" feature flag is disabled; superseded by "Vault" when enabled. */
 "Organization" = "Təşkilat";
 "HoldYubikeyNearTop" = "Yubikey-nizi cihazınızın üzərində saxlayın.";
 "TryAgain" = "Yenidən sınayın";
 "YubiKeyInstructionIos" = "Davam etmək üçün Yubikey NEO-nuzu cihazınızın arxasına tutun.";
 "AutofillActivated" = "Avto-doldurma aktivləşdirildi!";
-"AutofillSetup" = "Artıq tətbiqlərdə və veb saytlarda giriş edərkən giriş məlumatlarınıza klaviaturadan asanlıqla erişə bilərsiniz.";
+"AutofillSetup" = "Artıq tətbiqlərdə və veb-saytlarda giriş edərkən giriş məlumatlarınıza klaviaturadan asanlıqla erişə bilərsiniz.";
 "AutofillSetup2" = "İstifadə etməyi düşünmürsünüzsə, digər Avto-doldurma tətbiqlərini Ayarlarda sıradan çıxartmağı tövsiyə edirik.";
 "AutofillTurnOn" = "Cihazınızda parolun avto-doldurulması üçün aşağıdakı təlimatları izləyin:";
 "AutofillTurnOn1" = "1. iOS “Ayarlar” tətbiqinə gedin";
@@ -281,12 +304,13 @@
 "AutofillTurnOn4" = "4. Avto-doldurmanı işə salın";
 "AutofillTurnOn5" = "5. “Bitwarden”i seçin";
 "PasswordAutofill" = "Parolun avto-doldurulması";
-"BitwardenAutofillAlert2" = "Seyfinizə yeni bir giriş əlavə etməyin ən asan yolu, Bitwarden Parol Avto-doldurma uzantısıdır. Bitwarden Parol Avto-doldurma uzantısı haqqında daha ətraflı məlumat üçün “Ayarlar” ekranına gedin.";
+"BitwardenAutofillAlert2" = "Seyfinizə yeni bir giriş əlavə etməyin ən asan yolu, Bitwarden Parol Avto-doldurma uzantısıdır. Bitwarden Parol Avto-doldurma uzantısı barədə daha ətraflı məlumat üçün “Ayarlar” ekranına gedin.";
 "InvalidEmail" = "Yararsız e-poçt ünvanı.";
 "InvalidEmailAddresses" = "Yararsız e-poçt ünvanı";
 "NoEmailAddressesEntered" = "Heç bir e-poçt ünvanı daxil edilməyib";
 "EnterAtLeastOneValidEmailToShareSend" = "Bu Send-i paylaşmaq üçün ən azı bir yararlı e-poçt ünvanı daxil edin.";
 "OneOrMoreEmailAddressesIncorrect" = "Bir və ya daha çox e-poçt ünvanı yanlışdır. Lütfən incələyib yenidən sınayın.";
+"OnlyIncludeTheFollowingDomainsDescriptionLong" = "Yalnız aşağıdakı domenlər daxildir: %1$@. Lütfən incələyib yenidən sınayın";
 "Cards" = "Kartlar";
 "Identities" = "Kimliklər";
 "Logins" = "Girişlər";
@@ -302,13 +326,26 @@
 "NoItemsToList" = "Sadalanacaq heç bir element yoxdur.";
 "MoveDown" = "Aşağı daşı";
 "MoveUp" = "Yuxarı daşı";
+/* Empty state message on the Collections screen shown when a user has no collections. */
 "NoCollectionsToList" = "Sadalanacaq heç bir kolleksiya yoxdur.";
+/* Empty state message on the Shared folders screen shown when a user has no shared folders. */
+"ThereAreNoSharedFoldersToList" = "Sadalanacaq heç bir paylaşılan qovluq yoxdur.";
 "MovedItemToOrg" = "%1$@, %2$@ ünvanına daşındı.";
+/* Alert message shown when saving an item with no collection selected. */
 "SelectOneCollection" = "Ən azı bir kolleksiya seçməlisiniz.";
+/* Alert message shown when saving an item with no shared folder selected. */
+"YouMustSelectAtLeastOneSharedFolder" = "Ən azı bir paylaşılan qovluq seçməlisiniz.";
 "Share" = "Paylaş";
 "ShareAll" = "Hamısını paylaş";
+/* Overflow menu item and screen title on the Move screen shown when the "vfo1-foundation" feature flag is disabled; superseded by "Move" when enabled. */
 "MoveToOrganization" = "Təşkilata daşı";
+/* Empty state message shown when a user has no vaults available to move an item into, when the "vfo1-foundation" feature flag is enabled. */
+"NoVaultsToList" = "Sadalanacaq seyf yoxdur.";
+/* Empty state message shown when a user has no organizations available to move an item into, when the "vfo1-foundation" feature flag is disabled. */
 "NoOrgsToList" = "Sadalanacaq heç bir təşkilat yoxdur.";
+/* Footer text on the Move screen explaining that moving an item transfers its ownership to the destination vault's organization, when the "vfo1-foundation" feature flag is enabled. */
+"ChooseAVaultThatYouWishToMoveThisItemToDescriptionLong" = "Bu elementi daşımaq istədiyiniz seyfi seçin. Başqa bir seyfə daşımaq, elementin sahibliyini də həmin təşkilata daşıyacaq. Daşıdıqdan sonra bu elementə birbaşa sahibliyiniz olmayacaq.";
+/* Footer text on the Move screen explaining that moving an item transfers its ownership to the destination organization, when the "vfo1-foundation" feature flag is disabled. */
 "MoveToOrgDesc" = "Bu elementi daşımaq istədiyiniz təşkilatı seçin. Bir təşkilata daşımaq, elementin sahibliyini də həmin təşkilata daşıyacaq. Daşıdıqdan sonra bu elementə birbaşa sahibliyiniz olmayacaq.";
 "NumberOfWords" = "Söz sayı";
 "Passphrase" = "Uzun ifadə";
@@ -350,7 +387,7 @@
 "SendVerificationCodeToEmail" = "Doğrulama kodunu e-poçtunuza göndərin";
 "CodeSent" = "Kod göndərildi!";
 "ConfirmYourIdentity" = "Davam etmək üçün kimliyinizi doğrulayın.";
-"ExportVaultWarning" = "Bu xaricə köçürmədəki seyf veriləriniz şifrələnməmiş formatdadır. Bu xaricə köçürülmüş faylı güvənli olmayan kanallar (e-poçt kimi) üzərində saxlamamalı və ya göndərməməlisiniz. İşiniz bitdikdən sonra faylı dərhal silin.";
+"ExportVaultWarning" = "Bu xaricə köçürmədəki seyf veriləriniz şifrlənməmiş formatdadır. Bu xaricə köçürülmüş faylı güvənli olmayan kanallar (e-poçt kimi) üzərində saxlamamalı və ya göndərməməlisiniz. İşiniz bitdikdən sonra faylı dərhal silin.";
 "ExportVaultConfirmationTitle" = "Seyfi xaricə köçürməyi təsdiqlə";
 "Warning" = "Xəbərdarlıq";
 "ExportVaultFailure" = "Seyfin xaricə köçürülməsi zamanı problem yarandı. Əgər problem davam edərsə, veb seyfinizdən xaricə köçürməli olacaqsınız.";
@@ -381,9 +418,10 @@
 "MasterPasswordPolicyValidationTitle" = "Yararsız parol";
 "MasterPasswordPolicyValidationMessage" = "Parol, şirkət tələblərini qarşılamır. Lütfən siyasət məlumatlarını yoxlayıb yenidən sınayın.";
 "Loading" = "Yüklənir";
+"LoadingSubscription" = "Abunəlik yüklənir…";
 "AcceptPoliciesError" = "Xidmət Şərtləri və Məxfilik Siyasəti qəbul edilməyib.";
 "PrivacyPolicy" = "Məxfilik Siyasəti";
-"PersonalOwnershipPolicyInEffect" = "Bir təşkilat siyasəti, sahiblik seçimlərinizə təsir edir.";
+"PersonalOwnershipPolicyInEffect" = "Bir təşkilat siyasəti, sahiblik seçənəklərinizə təsir edir.";
 "Send" = "Send";
 "AllSends" = "Bütün \"Send\"lər";
 "Sends" = "\"Send\"lər";
@@ -408,16 +446,25 @@
 "NewSendCreated" = "Send yaradıldı";
 "Custom" = "Özəl";
 "SendDisabledWarning" = "Müəssisə siyasətinə görə, yalnız mövcud \"Send\"i silə bilərsiniz.";
-"AboutSend" = "\"Send\" haqqında";
+"ThisDateIsEnforcedByYourOrganization" = "Bu tarix, təşkilatınız tərəfindən müəyyən olunub.";
+"AboutSend" = "\"Send\" barədə";
 "HideEmail" = "E-poçt ünvanımı alıcılardan gizlət";
-"SendOptionsPolicyInEffect" = "Bir və ya daha çox təşkilat siyasətləri \"Send\" seçimlərinizə təsir edir.";
+"SendOptionsPolicyInEffect" = "Bir və ya daha çox təşkilat siyasətləri \"Send\" seçənəklərinizə təsir edir.";
 "SendFilePremiumRequired" = "Ödənişsiz hesablar yalnız mətn paylaşa bilər. Faylları \"Send\" ilə istifadə etmək üçün premium üzvlük tələb olunur.";
-"SendFileEmailVerificationRequired" = "Faylları \"Send\" ilə istifadə etmək üçün e-poçtunuzu doğrulamalısınız. E-poçtunuzu veb seyfdə doğrulaya bilərsiniz.";
+/* Alert message shown when Send Controls policy restricts creation to File Sends only. */
+"DueToAnEnterprisePolicyYouCanOnlyCreateFileSends" = "Təşkilat siyasətinə görə, sadəcə Fayl Send-ləri yarada bilərsiniz.";
+/* Alert message shown when Send Controls policy restricts creation to Text Sends only. */
+"DueToAnEnterprisePolicyYouCanOnlyCreateTextSends" = "Təşkilat siyasətinə görə, sadəcə Mətn Send-ləri yarada bilərsiniz.";
+"OrganizationPolicyRestriction" = "Təşkilat siyasəti məhdudiyyəti";
+"TextSendsAreNotAllowedDescriptionLong" = "Təşkilatınız üçün mətn Send-lərinə icazə verilmir və bu Send-in müddəti ayarlanmış silinmə tarixində avtomatik olaraq bitəcək.";
+"ThisSendIsNotCompliantDescriptionLong" = "Bu Send, təşkilatınızın Send siyasətinə riayət etmir və müddəti ayarlanmış silinmə tarixində avtomatik olaraq bitəcək.";
+"ToEditThisSendMakeACopyDescriptionLong" = "Bu \"Send\"ə düzəliş etmək üçün bir kopyasını yaradın. Əgər bu \"Send\"in müddəti, təyin olunmuş silinmə tarixində bitəcəksə, heç bir əməliyyata ehtiyac yoxdur";
+"MakeACopy" = "Kopyasını yarat";
 "PasswordPrompt" = "Ana parolu təkrar soruş";
 "PasswordConfirmation" = "Ana parol təsdiqi";
 "PasswordConfirmationDesc" = "Bu əməliyyat qorumalıdır, davam etmək üçün lütfən kimliyinizi doğrulamaq üçün ana parolunuzu təkrar daxil edin.";
 "UpdateMasterPassword" = "Ana parolu güncəllə";
-"UpdateMasterPasswordWarning" = "Ana parolunuz təzəlikcə təşkilatınızdakı bir inzibatçı tərəfindən dəyişdirildi. Seyfə erişmək üçün Ana parolunuzu indi güncəlləməlisiniz. Davam etsəniz, hazırkı seansdan çıxış etmiş və təkrar giriş etməli olacaqsınız. Digər cihazlardakı aktiv seanslar bir saata qədər aktiv qalmağa davam edə bilər.";
+"UpdateMasterPasswordWarning" = "Ana parolunuz təzəlikcə təşkilatınızdakı bir inzibatçı tərəfindən dəyişdirildi. Seyfə erişmək üçün Ana parolunuzu indi güncəlləməlisiniz. Davam etsəniz, hazırkı oturumdan çıxış etmiş və təkrar giriş etməli olacaqsınız. Digər cihazlardakı aktiv oturumlar bir saata qədər aktiv qalmağa davam edə bilər.";
 "UpdatingPassword" = "Parol yenilənir";
 "RemoveMasterPassword" = "Ana parolu sil";
 "LeaveOrganization" = "Təşkilatı tərk et";
@@ -454,6 +501,8 @@
 "SpecialCharacters" = "Xüsusi simvollar (!@#$%^&*)";
 "PasswordIsVisibleTapToHide" = "Parol görünür, gizlətmək üçün toxunun.";
 "PasswordIsNotVisibleTapToShow" = "Parol görünmür, göstərmək üçün toxunun.";
+"FieldValueIsVisibleTapToHide" = "%1$@ görünür, gizlətmək üçün toxunun.";
+"FieldValueIsNotVisibleTapToShow" = "%1$@ görünür, göstərmək üçün toxunun.";
 "FilterByVault" = "Elementləri seyfə görə filtrlə";
 "AllVaults" = "Bütün seyflər";
 "Vaults" = "Seyflər";
@@ -468,7 +517,7 @@
 "CannotScanQRCode" = "QR kodunu skan edə bilmədiniz?";
 "EnterKeyManually" = "Kodu əllə daxil et";
 "OnceTheKeyIsSuccessfullyEntered" = "Açar uğurla daxil edildikdən sonra, açarı əmniyyətdə saxlamaq üçün \"TOTP əlavə et\"i seçin.";
-"NeverLockWarning" = "Kilid seçimlərini \"Heç vaxt\" olaraq ayarlamaq, seyfinizi cihazınıza erişimi olan hər kəsə əlçatan edir. Bu seçimi istifadə etsəniz, cihazınızı düzgün qoruduğunuza əmin olmalısınız.";
+"NeverLockWarning" = "Kilid seçənəklərinizi \"Heç vaxt\" olaraq ayarlamaq, seyfinizi cihazınıza erişimi olan hər kəsə əlçatan edir. Bu seçənəyi istifadə etsəniz, cihazınızı düzgün qoruduğunuza əmin olmalısınız.";
 "EnvironmentPageUrlsError" = "Daxil edilən bir və ya daha çox URL yararsızdır. Lütfən nəzər salın və yenidən saxlamağa çalışın.";
 "GenericErrorMessage" = "Tələbinizi emal edə bilmədik. Lütfən yenidən sınayın və ya bizimlə əlaqə saxlayın.";
 "LogInRequested" = "Giriş tələb olundu";
@@ -490,6 +539,8 @@
 "EmailRequiredParenthesis" = "E-poçt (tələb olunur)";
 "DomainNameRequiredParenthesis" = "Domen adı (tələb olunur)";
 "APIKeyRequiredParenthesis" = "API açarı (tələb olunur)";
+"DomainName" = "Domen adı";
+"APIKey" = "API açarı";
 "Service" = "Xidmət";
 "AddyIo" = "addy.io";
 "FirefoxRelay" = "Firefox Relay";
@@ -516,8 +567,8 @@
 "ANotificationHasBeenSentToYourDevice" = "Cihazınıza bir bildiriş göndərildi.";
 "PleaseMakeSureYourVaultIsUnlockedAndTheFingerprintPhraseMatchesOnTheOtherDevice" = "Lütfən seyfinizin kilidinin açıq olduğuna və Barmaq izi ifadəsinin digər cihazla uyuşduğuna əmin olun.";
 "ResendNotification" = "Bildirişi təkrar göndər";
-"NeedAnotherOption" = "Başqa bir seçimə ehtiyacınız var?";
-"ViewAllLoginOptions" = "Bütün giriş etmə seçimlərinə bax";
+"NeedAnotherOption" = "Başqa bir seçənəyə ehtiyacınız var?";
+"ViewAllLoginOptions" = "Bütün giriş seçənəklərinə bax";
 "ThisRequestIsNoLongerValid" = "Bu tələb artıq yararsızdır";
 "PendingLogInRequests" = "Gözlənilən giriş tələbləri";
 "DeclineAllRequests" = "Bütün tələbləri rədd et";
@@ -547,17 +598,22 @@
 "ThereAreNoCardsInYourVault" = "Seyfinizdə heç bir kart yoxdur";
 "ThereAreNoNotesInYourVault" = "Seyfinizdə heç bir not yoxdur";
 "ThereAreNoIdentitiesInYourVault" = "Seyfinizdə heç bir kimlik məlumatı yoxdur";
+"ThereAreNoPassportsInYourVault" = "Seyfinizdə heç bir pasport yoxdur";
 "ThereAreNoSSHKeysInYourVault" = "Seyfinizdə heç bir SSH açarı yoxdur";
+"ThereAreNoBankAccountsInYourVault" = "Seyfinizdə heç bir bank hesabı yoxdur";
 "US" = "ABŞ";
 "EU" = "AB";
+"Gov" = "Gov";
 "SelfHosted" = "Öz-özünə sahiblik edən";
-"UpdateWeakMasterPasswordWarning" = "Ana parolunuz təşkilatınızdakı siyasətlərdən birinə və ya bir neçəsinə uyğun gəlmir. Seyfə erişmək üçün ana parolunuzu indi güncəlləməlisiniz. Davam etsəniz, hazırkı seansdan çıxış etmiş və təkrar giriş etməli olacaqsınız. Digər cihazlardakı aktiv seanslar bir saata qədər aktiv qalmağa davam edə bilər.";
+"UpdateWeakMasterPasswordWarning" = "Ana parolunuz təşkilatınızdakı siyasətlərdən birinə və ya bir neçəsinə uyğun gəlmir. Seyfə erişmək üçün ana parolunuzu indi güncəlləməlisiniz. Davam etsəniz, hazırkı oturumdan çıxış etmiş və təkrar giriş etməli olacaqsınız. Digər cihazlardakı aktiv oturumlar bir saata qədər aktiv qalmağa davam edə bilər.";
 "CurrentMasterPasswordRequired" = "Hazırkı ana parol (tələb olunur)";
 "NewMasterPasswordRequired" = "Yeni ana parol (tələb olunur)";
 "ApproveWithMyOtherDevice" = "Digər cihazımla təsdiqlə";
 "RequestAdminApproval" = "Admin təsdiqini tələb et";
 "ApproveWithMasterPassword" = "Ana parolla təsdiqlə";
 "TurnOffUsingPublicDevice" = "Hər kəsə açıq bir cihaz istifadə edərək söndür";
+"TurnOnFillAssist" = "\"Doldurma Köməyi\"ni işə sal";
+"TurnOnFillAssistDescriptionLong" = "Doldurma Köməyi, sayta xas qaydaları istifadə edərək dəstəklənən saytlarda avto-doldurma dəqiqliyini artırır.";
 "RememberThisDevice" = "Bu cihazı xatırla";
 "Passkey" = "Keçid açarı";
 "Passkeys" = "Keçid açarı";
@@ -571,16 +627,17 @@
 "LoginApproved" = "Giriş təsdiqləndi";
 "LogInWithDevice" = "Cihazla giriş et";
 "LoggingInOn" = "Giriş edilir";
+/* The word "Vault", used generically as a field label, screen title, and app-wide term for a user's or organization's item collection. */
 "Vault" = "Seyf";
 "Appearance" = "Görünüş";
-"AccountSecurity" = "Hesab güvənliyi";
+"AccountSecurity" = "Hesab təhlükəsizliyi";
 "BitwardenHelpCenter" = "Bitwarden Kömək Mərkəzi";
 "SyncNow" = "İndi sinxr.";
-"UnlockOptions" = "Kilid açma seçimləri";
-"SessionTimeout" = "Seans vaxt bitməsi";
-"SessionTimeoutAction" = "Seans vaxt bitmə əməliyyatı";
+"UnlockOptions" = "Kilid açma seçənəkləri";
+"SessionTimeout" = "Oturumun bitmə vaxtı";
+"SessionTimeoutAction" = "Oturum vaxtının bitmə əməliyyatı";
 "AccountFingerprintPhrase" = "Hesab barmaq izi ifadəsi";
-"AdditionalOptions" = "Əlavə seçimlər";
+"AdditionalOptions" = "Əlavə seçənəklər";
 "ContinueToWebApp" = "Veb tətbiqlə davam edilsin?";
 "ContinueToPrivacyPolicy" = "Məxfilik Siyasəti ilə davam edirsiniz?";
 "ContinueToAppStore" = "Tətbiq mağazası ilə davam edilsin?";
@@ -589,10 +646,10 @@
 "YouCanImportDataToYourVaultOnX" = "Veriləri %1$@ üzərindən seyfinizə köçürə bilərsiniz.";
 "PrivacyPolicyDescriptionLong" = "bitwarden.com saytında məxfilik siyasətimizi nəzərdən keçirin.";
 "ExploreMoreFeaturesOfYourBitwardenAccountOnTheWebApp" = "Veb tətbiqində Bitwarden hesabınızın daha çox özəlliyini kəşf edin.";
-"LearnAboutOrganizationsDescriptionLong" = "Bitwarden, bir təşkilatı istifadə edərək seyf elementlərinizi başqaları ilə paylaşmağınıza imkan verir. Daha ətraflı məlumat üçün bitwarden.com saytını ziyarət edin.";
+"LearnAboutOrganizationsDescriptionLong" = "Bitwarden, bir təşkilatı istifadə edərək seyf elementlərinizi başqaları ilə paylaşmağınıza imkan verir. Daha ətraflı məlumat üçün bitwarden.com veb-saytını ziyarət edin.";
 "RateAppDescriptionLong" = "Başqalarının Bitwarden-in onlar üçün uyğun olub-olmadığını öyrənməkdə kömək edin. Tətbiq mağazasını ziyarət edin və tətbiqimizi qiymətləndirin.";
 "CreatedX" = "Yaradıldı: %1$@";
-"YourOrganizationPermissionsWereUpdatedRequeringYouToSetAMasterPassword" = "Təşkilatınızın icazələri güncəlləndi və bir ana parol ayarlamağınızı tələb edir.";
+"YourOrganizationPermissionsWereUpdatedRequeringYouToSetAMasterPassword" = "Təşkilatınızın izinləri güncəlləndi və bir ana parol ayarlamağınızı tələb edir.";
 "YourOrganizationRequiresYouToSetAMasterPassword" = "Təşkilatınız bir ana parol ayarlamağı tələb edir.";
 "ChooseALoginToSaveThisPasskeyTo" = "Bu keçid açarını saxlayacaq bir giriş seçin";
 "SavePasskeyAsNewLogin" = "Keçid açarını yeni bir giriş olaraq saxla";
@@ -606,7 +663,6 @@
 "SetUpAutofill" = "Avto-doldurmanı quraşdır";
 "AppInfo" = "Tətbiq məlumatı";
 "Browse" = "Nəzər sal";
-"SelectCardholderName" = "Select cardholder name";
 "SelectLanguage" = "Dili seç";
 "ContinueToCompleteWebAuthnVerification" = "WebAuthn doğrulamasını tamamlamaq üçün davam edin.";
 "ThereWasAnErrorStartingWebAuthnTwoFactorAuthentication" = "WebAuthn iki faktorlu kimlik doğrulama başladılarkən bir xəta baş verdi";
@@ -625,26 +681,25 @@
 "ByContinuingYouAgreeToTheTermsOfServiceAndPrivacyPolicy" = "Davam edərək, **[Xidmət Şərtləri](%1$@)** və **[Məxfilik Siyasəti](%2$@)** ilə razılaşırsınız";
 "GetAdviceAnnouncementsAndResearchOpportunitiesFromBitwardenInYourInboxUnsubscribeAtAnyTime." = "Gələn qutunuzda Bitwarden-dən məsləhət, elan və araşdırma imkanları ilə bağlı məktublar alın. İstənilən vaxt **[abunəlikdən çıxa bilərsiniz](%1$@)**.";
 "UserVerificationForPasskey" = "Keçid açarı üçün istifadəçi doğrulaması";
-"NewItem" = "Yeni element";
 "ExploreTheGenerator" = "Yaradıcını kəşf et";
 "LearnMoreAboutGeneratingSecureLoginCredentialsWithAGuidedTour" = "Bələdçili tur ilə təhlükəsiz giriş kimlik məlumatlarının yaradılması barədə ətraflı öyrənin.";
-"ExportVaultFilePwProtectInfo" = "Bu faylın xaricə köçürülməsi, parolla qorunacaq və şifrəsini açmaq üçün fayl parolu tələb olunacaq.";
+"ExportVaultFilePwProtectInfo" = "Bu faylın xaricə köçürülməsi, parolla qorunacaq və deşifrləmək üçün fayl parolu tələb olunacaq.";
 "IntroCarouselPage1Title" = "Təhlükəsizlik, prioritet";
-"IntroCarouselPage1Message" = "Girişləri, kart və kimlik məlumatlarınızı güvənli seyfinizdə saxlayın. Bitwarden, sizin üçün mühüm olanları qorumaq üçün zero-knowledge və ucdan-uca şifrələmə istifadə edir.";
+"IntroCarouselPage1Message" = "Girişləri, kart və kimlik məlumatlarınızı güvənli seyfinizdə saxlayın. Bitwarden, sizin üçün mühüm olanları qorumaq üçün zero-knowledge və ucdan-uca şifrləmə istifadə edir.";
 "IntroCarouselPage2Title" = "Cəld və asan giriş";
 "IntroCarouselPage2Message" = "Tək bir hərf yazmadan hesablarınıza giriş etmək üçün biometrik kilid açma və avto-doldurma seçimlərini qurun.";
 "IntroCarouselPage3Title" = "Giriş məlumatlarınızı yüksəldin";
 "IntroCarouselPage3Message" = "Bütün hesablarınız üçün güclü, unikal parollar yaratmaq və saxlamaq üçün yaradıcını istifadə edin.";
 "IntroCarouselPage4Title" = "Veriləriniz, ehtiyacınız olan vaxt yanınızdadır";
 "IntroCarouselPage4Message" = "Bitwarden mobil, brauzer və masaüstü tətbiqləri ilə limitsiz cihaz arasında limitsiz parol saxlayın.";
-"AccountSetup" = "Hesab quraşdırma";
+"AccountSetup" = "Hesab qurulumu";
 "SetUpUnlock" = "Kilid açmanı qur";
 "SetUpBiometricsOrChooseAPinCodeToQuicklyAccessYourVaultAndAutofillYourLogins" = "Seyfinizə cəld erişmək və giriş məlumatlarınızı avto-doldurmaq üçün biometrik qurun və ya bir PIN kodu seçin.";
 "SetUpLater" = "Daha sonra qur";
 "GenerateMasterPassword" = "Ana parol yarat";
 "Generate" = "Yarat";
 "WriteThisPasswordDownAndKeepItSomewhereSafe" = "Bu parolu bir yerə yazın və əmniyyətli bir yerdə saxlayın.";
-"LearnAboutOtherWaysToPreventAccountLockout" = "Hesab kilidlənməsini önləməyin digər yolları haqqında daha ətraflı";
+"LearnAboutOtherWaysToPreventAccountLockout" = "Hesab kilidlənməsini önləməyin digər yolları barədə daha ətraflı";
 "MasterPasswordHelp" = "Ana parol köməyi";
 "ASecureMemorablePassword" = "Güvənli, yaddaqalan bir parol";
 "ASecureMemorablePasswordDescriptionLong" = "Güvənli və yaddaqalan parol yaratmağın ən yaxşı yollarından biri keçid ifadəsi istifadə etməkdir. İzahı:";
@@ -670,8 +725,9 @@
 "RetypeMasterPasswordRequired" = "Ana parolu təkrar yaz (tələb olunur)";
 "RetypeNewMasterPasswordRequired" = "Yeni ana parolu təkrar yaz (tələb olunur)";
 "BitwardenCannotResetALostOrForgottenMasterPassword" = "Bitwarden itmiş və ya unutulmuş ana parolu sıfırlaya bilməz.";
-"LearnAboutWaysToPreventAccountLockout" = "Hesab kilidlənməsini önləməyin yolları haqqında daha ətraflı";
+"LearnAboutWaysToPreventAccountLockout" = "Hesab kilidlənməsini önləməyin yolları barədə daha ətraflı";
 "RestartRegistration" = "Qeydiyyatı yenidən başlat";
+"Expired" = "Müddəti bitib";
 "ExpiredLink" = "Vaxtı bitmiş keçid";
 "PleaseRestartRegistrationOrTryLoggingInYouMayAlreadyHaveAnAccount" = "Lütfən qeydiyyatı yenidən başladın və ya giriş etməyə çalışın. Artıq bir hesabınız ola bilər.";
 "RemovePasskey" = "Keçid açarını sil";
@@ -681,7 +737,7 @@
 "PublicKey" = "Hər kəsə açıq açar";
 "TheRegionForTheGivenEmailCouldNotBeLoaded" = "Verilmiş e-poçtla əlaqəli e-poçt yüklənə bilmədi.";
 "SetUpLaterQuestion" = "Daha sonra qurulsun?";
-"YouCanFinishSetupUnlockAnytimeDescriptionLong" = "Quraşdırmanı istənilən vaxt Ayarlardakı Hesab Güvənliyində tamamlaya bilərsiniz. Başqa bir üsul qurana qədər kilidi açmaq üçün ana parolunuzu istifadə edəcəksiniz.";
+"YouCanFinishSetupUnlockAnytimeDescriptionLong" = "Qurulumu istənilən vaxt Ayarlardakı \"Hesab Təhlükəsizliyi\"ndə tamamlaya bilərsiniz. Başqa bir üsul qurana qədər kilidi açmaq üçün ana parolunuzu istifadə edəcəksiniz.";
 "Confirm" = "Təsdiqlə";
 "ErrorConnectingWithTheDuoServiceUseADifferentTwoStepLoginMethodOrContactDuoForAssistance" = "Duo xidmətinə bağlanarkən xəta baş verdi. Fərqli iki addımlı giriş üsulu istifadə edin və ya kömək üçün Duo ilə əlaqə saxlayın.";
 "ThePreAuthUrlsCouldNotBeLoadedToStartTheAccountCreation" = "Hesab yaratmanı başlatmaq üçün Ön Kimlik Doğrulama URL-ləri yüklənə bilmədi.";
@@ -697,23 +753,32 @@
 "ContinueToBitwarden" = "Bitwarden ilə davam et";
 "BackToSettings" = "Ayarlara qayıt";
 "YoureAllSet" = "Artıq hazırsınız!";
-"AutoFillActivatedDescriptionLong" = "Artıq saxlanılmış parollarınızı istifadə edərək tətbiq və veb saytlara giriş etmək üçün avto-doldurmanı istifadə edə bilərsiniz. Artıq, Bitwarden-nin təklif etdiyi hər şeyi kəşf edə bilərsiniz.";
+"AutoFillActivatedDescriptionLong" = "Artıq saxlanılmış parollarınızı istifadə edərək tətbiq və veb-saytlarda hesablarınıza giriş etmək üçün avto-doldurmanı istifadə edə bilərsiniz. Artıq, Bitwarden-nin təklif etdiyi hər şeyi kəşf edə bilərsiniz.";
 "GetStarted" = "Başlayaq";
 "Dismiss" = "Rədd et";
 "SaveAndProtectYourData" = "Verilərinizi saxlayın və qoruyun";
 "TheVaultProtectsMoreThanJustPasswordsStoreSecureLoginsIdsCardsAndNotesSecurelyHere" = "Seyf, yalnız parollar üçün deyil. Giriş məlumatlarınızı, kimlikləri, kartları və notları burada güvənli şəkildə saxlaya bilərsiniz.";
 "SendSensitiveInformationSafely" = "Send ilə həssas məlumatlar əmniyyətdədir";
-"ShareFilesAndDataSecurelyWithAnyoneOnAnyPlatformYourInformationWillRemainEndToEndEncrypted" = "İstənilən platformada faylları və veriləri hər kəslə güvənli şəkildə paylaşın. Məlumatlarınız, ifşa olunmamaq üçün ucdan-uca şifrələnmiş qalacaq.";
-"NewLogin" = "Yeni giriş";
-"NewCard" = "Yeni kart";
-"NewIdentity" = "Yeni kimlik";
-"NewNote" = "Yeni not";
-"NewSSHKey" = "Yeni SSH açarı";
+"ShareFilesAndDataSecurelyWithAnyoneOnAnyPlatformYourInformationWillRemainEndToEndEncrypted" = "İstənilən platformada faylları və veriləri hər kəslə güvənli şəkildə paylaşın. Məlumatlarınız, ifşa olunmamaq üçün ucdan-uca şifrlənmiş qalacaq.";
+"AddLogin" = "Giriş əlavə et";
+"AddCard" = "Kart əlavə et";
+"AddIdentity" = "Kimlik əlavə et";
+"AddNote" = "Not əlavə et";
+"AddSSHKey" = "SSH açarı əlavə et";
+"AddBankAccount" = "Bank hesabı əlavə et";
+"AddLicense" = "Sür. vəsiqəsi əlavə et";
+"AddPassport" = "Pasport əlavə et";
+"EditBankAccount" = "Bank hesabına düzəliş";
+"EditLicense" = "Sür. vəsiqəsinə düzəliş";
+"EditPassport" = "Pasporta düzəliş";
 "EditLogin" = "Girişə düzəliş et";
 "EditCard" = "Karta düzəliş et";
 "EditIdentity" = "Kimliyə düzəliş et";
 "EditNote" = "Nota düzəliş et";
 "EditSSHKey" = "SSH açarına düzəliş et";
+"ViewBankAccount" = "Bank hesabına bax";
+"ViewLicense" = "Sür. vəsiqəsinə bax";
+"ViewPassport" = "Pasporta bax";
 "ViewLogin" = "Girişə bax";
 "ViewCard" = "Karta bax";
 "ViewIdentity" = "Kimliyə bax";
@@ -722,8 +787,8 @@
 "ImportSavedLogins" = "Saxlanılmış girişləri daxilə köçür";
 "ImportSavedLoginsDescriptionLong" = "Mövcud bir parol menecerindən girişləri daxilə köçürmək üçün bir kompüter istifadə edin.";
 "ImportLogins" = "Girişləri daxilə köçür";
-"GiveYourVaultAHeadStart" = "Seyfinizə üstünlük verin";
-"ImportLoginsDescriptionLong" = "Kompüterinizdəki brauzerinizdə və ya digər parol menecerində saxlanılan parolları xaricə köçürmək üçün aşağıdakı təlimatları izləyin. Daha sonra, onları güvənli şəkildə Bitwarden-ə köçürün.";
+"GiveYourVaultAHeadStart" = "Seyfinizi hazır vəziyyətə gətirin";
+"ImportLoginsDescriptionLong" = "Kompüterinizdə aşağıdakı təlimatları izləyərək brauzerinizdə və ya digər parol menecerinizdə saxlanılan parolları xaricə köçürün. Daha sonra, onları güvənli şəkildə Bitwarden-ə köçürün.";
 "ImportLoginsLater" = "Girişləri daha sonra daxilə köçür";
 "ImportLoginsLaterQuestion" = "Girişlər daha sonra daxilə köçürülsün?";
 "YouCanReturnToCompleteThisStepAnytimeInVaultUnderSettings" = "Bu addımı tamamlamaq üçün istənilən vaxt Ayarlardakı \"Seyf\"ə qayıda bilərsiniz.";
@@ -732,28 +797,31 @@
 "StepXOfY" = "Addım %1$@/%2$@";
 "ExportYourSavedLogins" = "Saxlanılmış girişlərinizi xaricə köçürün";
 "OnYourComputerLogInToYourCurrentBrowserOrPasswordManager" = "Kompüterinizdə **hazırkı brauzerinizə və ya parol menecerinizə giriş edin.**";
-"ExportYourPasswordsThisOptionIsUsuallyFoundInYourSettings" = "**Parollarınızı xaricə köçürün.** Bu seçim adətən ayarlarınızda tapılır.";
+"ExportYourPasswordsThisOptionIsUsuallyFoundInYourSettings" = "**Parollarınızı xaricə köçürün.** Bu seçənək adətən ayarlarınızda tapılır.";
 "SaveTheExportedFileSomewhereOnYourComputerYouCanFindEasily" = "**Xaricə köçürdüyünüz faylı** kompüterinizdə rahatlıqla tapa biləcəyiniz yerdə saxlayın.";
 "YoullDeleteThisFileAfterImportIsComplete" = "Daxilə köçürmə tamamlandıqdan sonra bu faylı siləcəksiniz.";
 "NeedHelpCheckOutImportHelp" = "Kömək lazımdır? **[Daxilə köçürmə üzrə kömək](%1$@)** səhifəsinə baxın";
 "OnYourComputerOpenANewBrowserTabAndGoTo" = "Kompüterinizdə yeni bir brauzer vərəqi açın və bura gedin: **%1$@**";
 "LogInToTheBitwardenWebApp" = "**Bitwarden veb tətbiqində giriş edin.**";
 "ImportLoginsToBitwarden" = "Girişləri Bitwarden-ə köçür";
-"InTheBitwardenNavigationFindTheToolsOptionAndSelectImportData" = "Bitwarden naviqasiyasında **Alətlər seçimini tapın** və **Veriləri daxilə köçür**ü seçin.";
+"InTheBitwardenNavigationFindTheToolsOptionAndSelectImportData" = "Bitwarden naviqasiyasında **Alətlər seçənəyini tapın** və **Veriləri daxilə köçür** seçimini edin.";
 "FillOutTheFormAndImportYourSavedPasswordFile" = "Formu doldurun və **saxlanılmış parol faylınızı daxilə köçürün.**";
-"SelectImportDataInTheWebAppThenDoneToFinishSyncing" = "Veb tətbiqdə **Veriləri daxilə köçür**ü seçin, sonra sinxronlaşdırmanı bitirmək üçün \"Hazırdır\"a toxunun.";
+"SelectImportDataInTheWebAppThenDoneToFinishSyncing" = "Veb tətbiqdə **Veriləri daxilə köçür**ü seçin, sonra sinxronlaşdırmanı bitirmək üçün **Hazırdır**a toxunun.";
 "ForYourSecurityBeSureToDeleteYourSavedPasswordFile" = "Təhlükəsizliyiniz üçün **saxlanılmış parol faylınızı sildiyinizə** əmin olun.";
 "BitwardenTools" = "Bitwarden alətləri";
 "ImportSuccessful" = "Daxilə köçürmə uğurludur!";
 "ManageYourLoginsFromAnywhereWithBitwardenToolsForWebAndDesktop" = "Bitwarden-in veb və masaüstü alətləri ilə istənilən yerdən girişlərinizi idarə edin.";
+"ManageYourSubscriptionPlanInTheBitwardenWebApp" = "Abunəlik planınızı Bitwarden veb tətbiqində idarə edin.";
 "DownloadTheBrowserExtension" = "Brauzer uzantısını endir";
-"GoToBitwardenToIntegrateBitwardenIntoYourFavoriteBrowserForASeamlessExperience" = "Daha problemsiz bir təcrübə üçün Bitwarden-i sevimli brauzerinizə inteqrasiya etmək üçün bitwarden.com/download ünvanına gedin.";
+"GoToBitwardenToIntegrateBitwardenIntoYourFavoriteBrowserForASeamlessExperience" = "Bitwarden-i sevimli brauzerinizə inteqrasiya etmək üçün bitwarden.com/download ünvanına gedin.";
 "UseTheWebApp" = "Veb tətbiqi istifadə et";
 "LogInAtBitwardenToEasilyManageYourAccountAndUpdateSettings" = "Hesabınızı asanlıqla idarə etmək və ayarları güncəlləmək üçün bitwarden.com saytında giriş edin.";
 "AutofillPasswords" = "Parolları avto-doldur";
 "SetUpAutofillOnAllYourDevicesToLoginWithASingleTapAnywhere" = "Bütün cihazlarınızda avto-doldurmanı quraraq tək toxunuşla istənilən yerdən giriş edin.";
 "GoBack" = "Geri qayıt";
 "GotIt" = "Anladım";
+/* masterPasswordUnlock is the name of some data we want to delete, so there's no need to localize it. */
+"ClearMasterPasswordUnlock" = "Təmizlə: masterPasswordUnlock";
 "ClearSsoCookies" = "SSO çərəzlərini təmizlə";
 "GenerateCrash" = "Çökmə yarat";
 "GenerateErrorReport" = "Xəta hesabatı yarat";
@@ -770,6 +838,7 @@
 "UnableToMoveTheSelectedItemPleaseTryAgain" = "Seçilmiş element daşına bilmir. Lütfən yenidən sınayın.";
 "Done" = "Bitdi";
 "Next" = "Növbəti";
+"NextCode" = "Növbəti kod";
 "CopyPublicKey" = "Public açarı kopyala";
 "CopyPrivateKey" = "Private açarı kopyala";
 "CopyFingerprint" = "Barmaq izini kopyala";
@@ -803,7 +872,7 @@
 "ThisIsTakingLongerThanExpected" = "Bu gözləniləndən uzun çəkir";
 "ItemsToExport" = "Xaricə köçürüləcək elementlər";
 "TextToShare" = "Paylaşılacaq mətn";
-"SendDetails" = "Send detalları";
+"SendDetails" = "Send ayrıntıları";
 "SendNameRequired" = "Send adı (tələb olunur)";
 "CheckPasswordForDataBreaches" = "Veri pozuntularına qarşı parolları yoxla";
 "PrivateNote" = "Özəl not";
@@ -811,21 +880,25 @@
 "APasskeyAlreadyExistsForThisApplication" = "Bu tətbiq üçün bir keçid açarı artıq mövcuddur.";
 "APasskeyAlreadyExistsForThisApplicationButAnErrorOccurredWhileLoadingIt" = "Bu tətbiq üçün bir keçid açarı artıq mövcuddur, ancaq yüklənərkən bir xəta baş verdi.";
 "ItemNameRequired" = "Element adı (tələb olunur)";
-"AutofillOptions" = "Avto-doldurma seçimləri";
-"WebsiteURI" = "Veb sayt (URI)";
-"AddWebsite" = "Veb sayt əlavə et";
+"AutofillOptions" = "Avto-doldurma seçənəkləri";
+"WebsiteURI" = "Veb-sayt (URI)";
+"AddWebsite" = "Veb-sayt əlavə et";
 "CannotDeleteAccount" = "Hesab silinə bilmir";
 "CannotDeleteAccountDescriptionLong" = "Hesabınız bir təşkilata aid olduğu üçün bu əməliyyat icra edilə bilməz. Əlavə məlumat üçün təşkilatınızın inzibatçısı ilə əlaqə saxlayın.";
-"NewFolder" = "Yeni qovluq";
+"AddItem" = "Maddə əlavə edin";
 "SetUpAuthenticatorKey" = "Kimlik doğrulayıcı açarı qur";
-"ItemDetails" = "Element detalları";
-"CardDetails" = "Kart detalları";
-"PersonalDetails" = "Fərdi detallar";
+"ItemDetails" = "Element ayrıntıları";
+"CardDetails" = "Kart məlumatları";
+"PersonalDetails" = "Fərdi məlumatlar";
 "ContactInfo" = "Əlaqə məlumatı";
 "Identification" = "İdentifikasiya";
 "Owner" = "Sahibi";
 "VerifyYourIdentity" = "Kimliyinizi doğrulayın";
-"ShareErrorDetails" = "Xəta detallarını paylaş";
+"ThisOperationIsNotAllowedOnThisAccount" = "Bu hesabda bu əməliyyata icazə verilmir";
+"AnErrorOccurredWhileTryingToLockTheCurrentUser" = "Hazırkı istifadəçini kilidləməyə çalışarkən bir xəta baş verdi";
+"LockAllAccounts" = "Bütün hesabları kilidlə";
+"AllAccountsHaveBeenLocked" = "Bütün hesablar kilidlənib";
+"ShareErrorDetails" = "Xəta ayrıntılarını paylaş";
 "FlightRecorder" = "Uçuş yazıcısı";
 "EnableFlightRecorder" = "Uçuş yazıcısını fəallaşdır";
 "ExperiencingAnIssue" = "Problemlə üzləşmisiniz?";
@@ -833,13 +906,18 @@
 "ToGetStartedSetALoggingDurationDescriptionLong" = "Başlamaq üçün, jurnala yazma müddətini təyin edin. Jurnala yazma, bu müddətdən sonra avtomatik söndürüləcək, hər hansısa problemi yenidən yaradarkən fəaliyyəti yaxalamaq üçün sizə vaxt verəcək.";
 "LoggingDuration" = "Jurnala yazma müddəti";
 "LogsWillBeAutomaticallyDeletedAfter30DaysDescriptionLong" = "Qeydlər 30 gün sonra avtomatik silinəcək. Bitwarden, jurnal verilərinizə yalnız siz paylaşdığınız zaman erişə bilər.";
-"ForDetailsOnWhatIsAndIsntLoggedVisitTheBitwardenHelpCenter" = "Nəyin yazılıb-yazılmadığını öyrənmək üçün **[Bitwarden kömək mərkəzini](%1$@)** ziyarət edin.";
+"ForDetailsOnWhatIsAndIsntLoggedVisitTheBitwardenHelpCenter" = "Nəyin yazılıb-yazılmadığını barədə ayrıntılı məlumat üçün **[Bitwarden kömək mərkəzini](%1$@)** ziyarət edin.";
 "ShowMore" = "Daha çox göstər";
 "ShowLess" = "Daha az göstər";
 "ItemNameX" = "Elementin adı, %1$@";
 "OwnerX" = "Sahibi, %1$@";
+"VaultX" = "Seyf, %1$@";
+/* VoiceOver accessibility label for a collection the item belongs to. */
 "CollectionX" = "Kolleksiya, %1$@";
+/* VoiceOver accessibility label for a shared folder the item belongs to. */
+"SharedFolderX" = "Paylaşılan qovluq, %1$@";
 "FolderX" = "Qovluq, %1$@";
+"MyFolderX" = "Qovluğum, %1$@";
 "ItemXOfY" = "Element %1$@/%2$@";
 "ViewRecordedLogs" = "Yazılmış qeydlərə bax";
 "RecordedLogs" = "Yazılmış qeydlər";
@@ -848,7 +926,13 @@
 "ExpiresOnXDate" = "Müddəti bitir: %1$@";
 "ExpiresTomorrow" = "Müddəti sabah bitir";
 "DateRangeXToY" = "%1$@ - %2$@";
+"LogOutAllAccounts" = "Bütün hesablardan çıxış et";
+"AllAccountsHaveBeenLoggedOut" = "Bütün hesablardan çıxış edilib";
+"AnErrorOccurredWhileTryingToLogOutAllAccounts" = "Bütün hesablardan çıxış etməyə çalışarkən bir xəta baş verdi";
 "SelfHostServerURL" = "Self-host server URL-si";
+"OpenGenerator" = "Yaradıcını aç";
+"OpenPasswordGenerator" = "Parol yaradıcını aç";
+"GeneratePassphrase" = "Keçid ifadələri yarat";
 "AllowUniversalClipboard" = "Universal lövhəyə icazə ver";
 "UseUniversalClipboardToCopyDescriptionLong" = "Eyni Apple ID hesabına daxil olmuş digər cihazlarda kopyalamaq və yapışdırmaq üçün Universal lövhəni istifadə edin.";
 "RemoveMasterPasswordConfirmDomain" = "Aşağıdakı təşkilatların üzvləri üçün artıq ana parol tələb olunmur. Lütfən aşağıdakı domeni təşkilatınızın inzibatçısı ilə təsdiqləyin.";
@@ -868,6 +952,7 @@
 "GoToSettings" = "Ayarlara get";
 "SiriAndShortcutsAccess" = "Siri və Qısayollar erişimi";
 "EnableToAllowTheAppToRespondToSiriAndShortcutsUsingAppIntents" = "Tətbiqin, App Intents ilə \"Siri və Qısayollar\"a cavab verməsini təmin etmək üçün bunu fəallaşdırın.";
+"ThereIsNoActiveAccount" = "Aktiv hesab yoxdur.";
 "NewFileSend" = "Yeni Send faylı";
 "NewTextSend" = "Yeni Send mətni";
 "EditFileSend" = "Send faylına düzəliş et";
@@ -880,10 +965,10 @@
 "Created" = "Yaradıldı: %1$@";
 "LastEdited" = "Son düzəliş: %1$@";
 "PasswordLastUpdated" = "Son parol güncəlləməsi: %1$@";
-"DecryptionError" = "Şifrə açma xətası";
-"BitwardenCouldNotDecryptThisVaultItemDescriptionLong" = "Bitwarden, bu seyf elementinin şifrəsini aça bilmədi. Əlavə veri itkisini önləmək üçün bu xəta hesabatını kopyalayıb müştəri dəstəyi ilə paylaşın.";
+"DecryptionError" = "Deşifrləmə xətası";
+"BitwardenCouldNotDecryptThisVaultItemDescriptionLong" = "Bitwarden, bu seyf elementini deşifrləyə bilmədi. Əlavə veri itkisini önləmək üçün bu xəta hesabatını kopyalayıb müştəri dəstəyi ilə paylaşın.";
 "CopyErrorReport" = "Xəta hesabatını kopyala";
-"ErrorCannotDecrypt" = "[xəta: şifrə açıla bilmir]";
+"ErrorCannotDecrypt" = "[xəta: deşifrlənə bilmir]";
 "AccountsSyncedFromBitwardenApp" = "Bitwarden tətbiqindən sinxronlaşdırılan hesablar";
 "AddANewCodeToSecure" = "Hesablarınızı qorumaq üçün yeni bir kod əlavə edin.";
 "AddCode" = "Kod əlavə et";
@@ -899,8 +984,6 @@
 "DefaultSaveOption" = "İlkin saxlama seçimi";
 "DownloadTheBitwardenApp" = "Bitwarden tətbiqini endir";
 "EnsureItsValidJsonAndTryAgain" = "Yararlı JSON olduğuna əmin olub yenidən sınayın.";
-"ExportItemsConfirmationTitle" = "Elementlərin xaricə köçürülməsini təsdiqlə";
-"ExportItemsWarning" = "Bu xaricə köçürmə, element verilərinizi şifrələnməmiş formatda ehtiva edir. Xaricə köçürülən faylı güvənli olmayan kanallar (e-poçt kimi) üzərində saxlamamalı və ya göndərməməlisiniz. İşiniz bitdikdən sonra onu dərhal silin.";
 "FileCouldNotBeProcessed" = "Fayl emal oluna bilmədi";
 "GetVerificationCodesForAllYourAccounts" = "2 addımlı doğrulamanı istifadə edərək bütün hesablarınız üçün doğrulama kodu alın.";
 "Help" = "Kömək";
@@ -918,7 +1001,6 @@
 "NoAskMe" = "Xeyr, məndən soruş";
 "NoCodes" = "Göstəriləcək heç bir kodunuz yoxdur";
 "None" = "Yoxdur";
-"NoneOfTheAbove" = "None of the above";
 "NumberOfDigits" = "Rəqəm sayı";
 "OtpType" = "OTP növü";
 "RefreshPeriod" = "Təzələmə periodu";
@@ -928,12 +1010,13 @@
 "SaveThisAuthenticatorKeyHereOrAddItToALoginInYourBitwardenApp" = "Bu kimlik doğrulayıcı açarı burada saxlayın, ya da onu Bitwarden tətbiqində bir girişə əlavə edin.";
 "SaveToBitwarden" = "\"Bitwarden\"də saxla";
 "ScanCard" = "Kartı skan et";
-"PositionYourCardInTheFrameToScanIt" = "Position your card in the frame to scan it";
+"PositionYourCardInTheFrameToScanIt" = "Skan etmək üçün kartınızı çərçivəyə yerləşdirin";
+"EnableCameraPermissionInSettingsToScanYourCard" = "Kartınızı skan etmək üçün Ayarlarda kamera erişimini fəallaşdırın.";
 "ScanComplete" = "Skan tamamlandı";
 "ScanTheQRCodeInYourSettings" = "İstənilən hesab üçün 2 addımlı doğrulama ayarlarınızdakı QR kodu skan edin.";
 "SecureYourAssetsWithBitwardenAuthenticator" = "Hesablarınızı Bitwarden Authenticator ilə qoruyun";
-"SetSaveLocallyAsYourDefaultSaveOption" = "İlkin saxlama seçiminiz olaraq \"Lokalda saxla\" ayarlansın?";
-"SetSaveToBitwardenAsYourDefaultSaveOption" = "İlkin saxlama seçiminiz olaraq \"Bitwarden-də saxla\" ayarlansın?";
+"SetSaveLocallyAsYourDefaultSaveOption" = "İlkin saxlama seçənəyiniz olaraq \"Lokalda saxla\" ayarlansın?";
+"SetSaveToBitwardenAsYourDefaultSaveOption" = "İlkin saxlama seçənəyiniz olaraq \"Bitwarden-də saxla\" ayarlansın?";
 "SignInUsingUniqueCodes" = "Unikal kodları istifadə edərək hesabınıza daxil olun";
 "Skip" = "Ötür";
 "Steam" = "Steam";
@@ -962,8 +1045,8 @@
 "AreYouSureYouWantToUseX" = "“%1$@” istifadə etmək istədiyinizə əminsiniz?";
 "KeepYourCredentialsSecure" = "Kimlik məlumatlarınızı güvəndə saxlayın";
 "LearnMoreAboutHowToKeepCredentialsSecureWhenUsingX" = "“%1$@” istifadə edərək kimlik məlumatlarını necə güvəndə saxlayacağınızı öyrənin.";
-"WarningStartsWithIsAnAdvancedOptionWithIncreasedRiskOfExposingCredentials" = "**Xəbərdarlıq:** \"Belə başlayır\", kimlik məlumatlarının ifşa olunma riskini artıran qabaqcıl bir seçimdir.";
-"WarningRegularExpressionIsAnAdvancedOptionWithIncreasedRiskOfExposingCredentials" = "**Xəbərdarlıq:** \"Müntəzəm ifadə\", yanlış istifadə edilərsə, kimlik məlumatlarının ifşa olunma riskini artıran qabaqcıl bir seçimdir.";
+"WarningStartsWithIsAnAdvancedOptionWithIncreasedRiskOfExposingCredentials" = "**Xəbərdarlıq:** \"Belə başlayır\", kimlik məlumatlarının ifşa olunma riskini artıran qabaqcıl bir seçənəkdir.";
+"WarningRegularExpressionIsAnAdvancedOptionWithIncreasedRiskOfExposingCredentials" = "**Xəbərdarlıq:** \"Müntəzəm ifadə\", yanlış istifadə edilərsə, kimlik məlumatlarının ifşa olunma riskini artıran qabaqcıl bir seçənəkdir.";
 "DefaultX" = "İlkin (%1$@)";
 "UpdateYourEncryptionSettings" = "Şifrələmə ayarlarınızı güncəlləyin";
 "TheNewRecommendedEncryptionSettingsDescriptionLong" = "Tövsiyə edilən yeni şifrələmə ayarları, hesabınızın təhlükəsizliyini artıracaq. İndi güncəlləmək üçün ana parolunuzu daxil edin.";
@@ -983,10 +1066,10 @@
 "YouLeftTheOrganization" = "Təşkilatı tərk etmisiniz";
 "ItemTransferRequiresMainAppDescriptionLong" = "Bir təşkilat, fərdi elementinizin sahibliyini tələb edir. Bu tələbi incələmək və tamamlamaq üçün əsas Bitwarden tətbiqini açın.";
 "ThisSettingIsManagedByYourOrganization" = "Bu ayar, təşkilatınız tərəfindən idarə olunur.";
-"YourOrganizationHasSetTheMaximumSessionTimeoutToX" = "Təşkilatınız, seansın maksimum bitmə vaxtını %1$@ olaraq təyin etdi.";
-"YourOrganizationHasSetTheDefaultSessionTimeoutToNever" = "Təşkilatınız, seansın ilkin bitmə vaxtını heç vaxt olaraq təyin etdi.";
-"YourOrganizationHasSetTheDefaultSessionTimeoutToAppRestart" = "Təşkilatınız, seansın ilkin bitmə vaxtını tətbiq başladılanda olaraq təyin etdi.";
-"YourOrganizationHasSetTheMaximumSessionTimeoutToXAndY" = "Təşkilatınız, seansın maksimum bitmə vaxtını %1$@ %2$@ olaraq təyin etdi.";
+"YourOrganizationHasSetTheMaximumSessionTimeoutToX" = "Təşkilatınız, oturumun maksimum bitmə vaxtını %1$@ olaraq təyin etdi.";
+"YourOrganizationHasSetTheDefaultSessionTimeoutToNever" = "Təşkilatınız, oturumun ilkin bitmə vaxtını heç vaxt olaraq təyin etdi.";
+"YourOrganizationHasSetTheDefaultSessionTimeoutToAppRestart" = "Təşkilatınız, oturumun ilkin bitmə vaxtını tətbiq başladılanda olaraq təyin etdi.";
+"YourOrganizationHasSetTheMaximumSessionTimeoutToXAndY" = "Təşkilatınız, oturumun maksimum bitmə vaxtını %1$@ %2$@ olaraq təyin etdi.";
 "HiddenItems" = "Gizli elementlər";
 "Archive" = "Arxiv";
 "Archived" = "Arxivləndi";
@@ -1001,12 +1084,13 @@
 "ArchiveEmptyDescriptionLong" = "Axtarış nəticələrində və avto-doldurma təkliflərində görmək istəmədiyiniz, ancaq bir gün ehtiyacınız olacaq elementləri arxivinizə əlavə edin.";
 "ArchiveItem" = "Elementi arxivlə";
 "OnceArchivedThisItemWillBeExcludedDescriptionLong" = "Arxivləndikdən sonra, bu element axtarış nəticələrindən və avto-doldurma təkliflərindən xaric ediləcək.";
-"ArchiveUnavailable" = "Arxiv əlçatmazdır";
 "ArchivingItemsIsAPremiumFeatureDescriptionLong" = "Elementləri arxivləmə, Premium bir özəllikdir. Hazırkı planınızda bu özəlliyə erişim yoxdur.";
+"AddingAttachmentsIsAPremiumFeatureDescriptionLong" = "Qoşmaların əlavə olunması, Premium bir özəllikdir. Hazırkı planınızda bu özəlliyə erişim yoxdur.";
 "UpgradeToPremium" = "\"Premium\"a yüksəlt";
+"ExplorePremium" = "Premium-u kəşf et";
 "ThisItemIsArchived" = "Bu element arxivləndi.";
 "YourPremiumSubscriptionEnded" = "Premium abunəliyiniz bitdi";
-"YourPremiumSubscriptionEndedArchiveDescriptionLong" = "Arxivinizə təkrar erişmək üçün Premium abunəliyinizi yenidən başladın. Təkrar başlatmazdan əvvəl arxivlənmiş elementin detallarına düzəliş etsəniz, həmin element seyfinizə daşınacaq.";
+"YourPremiumSubscriptionEndedArchiveDescriptionLong" = "Arxivinizə təkrar erişmək üçün Premium abunəliyinizi yenidən başladın. Təkrar başlatmazdan əvvəl arxivlənmiş elementin ayrıntılarına düzəliş etsəniz, həmin element seyfinizə daşınacaq.";
 "RestartPremium" = "\"Premium\"u yenidən başlat";
 "ThisItemIsArchivedSavingChangesWillRestoreItToYourVault" = "Bu element arxivləndi. Dəyişiklikləri saxlamaq, onu seyfinizə bərpa edəcək.";
 "SettingUpAutofill" = "Avto-doldurmanı qur…";
@@ -1015,6 +1099,7 @@
 "AnyoneWithTheLink" = "Keçidə sahib olan hər kəs";
 "AnyoneWithThisLinkCanViewThisSend" = "Bu keçidə sahib olan hər kəs bu \"Send\"ə baxa bilər.";
 "AfterSharingThisSendLinkDescriptionLong" = "Bu Send keçidini paylaşdıqdan sonra, bu \"Send\"ə baxması üçün insanlar e-poçtlarını bir kodla doğrulamalıdırlar.";
+"IndividualsWillNeedToEnterThisPasswordDescriptionLong" = "Şəxslər, Send-ə baxması üçün bu parolu daxil etməli olacaqlar";
 "SpecificPeople" = "Xüsusi insanlar";
 "WhoCanView" = "Kimlər baxa bilər";
 "SharingWithSpecificPeopleIsPremiumFeatureDescriptionLong" = "Xüsusi insanlarla paylaşım, Premium bir özəllikdir. Hazırkı planınızda bu özəlliyə erişim yoxdur.";
@@ -1024,20 +1109,22 @@
 "TheCertificateHasExpired" = "Sertifikatın müddəti bitib.";
 "TheCertificateFileIsInvalidOrCorrupted" = "Sertifikat faylı yararsızdır və ya zədəlidir.";
 "TheCertificatePasswordIsIncorrect" = "Sertifikat parolu yanlışdır.";
-"CertificateUsedForClientAuthentication" = "Client kimlik doğrulaması üçün istifadə olunan sertifikat.";
-"ClientCertificateMtls" = "Client sertifikatı (mTLS)";
+"CertificateUsedForClientAuthentication" = "İstəkçi kimlik doğrulaması üçün istifadə olunan sertifikat.";
+"ClientCertificateMtls" = "İstəkçi sertifikatı (mTLS)";
 "ACertificateWithTheAliasAlreadyExistsDescriptionLong" = "\"%1$@\" təxəllüslü bir sertifikat artıq mövcuddur. Onu əvəz etmək istəyirsiniz?";
 "EnterTheCertificatePasswordAndAlias" = "Sertifikat parolunu və istədiyiniz təxəllüsü daxil edin.";
 "ImportCertificate" = "Sertifikatı daxilə köçür";
-"ImportClientCertificate" = "Client sertifikatını daxilə köçür";
+"ImportClientCertificate" = "İstəkçi sertifikatını daxilə köçür";
 "NoCertificateDataAvailable" = "Heç bir sertifikat verisi yoxdur.";
 "RemoveCertificate" = "Sertifikatı sil";
 "ReplaceCertificate" = "Sertifikatı əvəz et";
 "ReplaceExistingCertificate" = "Mövcud sertifikatla əvəz et";
 "UnableToReadCertificateFile" = "Sertifikat faylı oxuna bilmir.";
+/* masterPasswordUnlock is the name of some data we want to delete, so there's no need to localize it. */
+"MasterPasswordUnlockCleared" = "masterPasswordUnlock təmizləndi.";
 "SsoCookiesCleared" = "SSO çərəzləri təmizləndi";
 "YourRequestWasInterruptedBecauseTheAppNeededToReAuthenticatePleaseTryAgain" = "Sorğunuz yarımçıq dayandırıldı, çünki tətbiq yenidən kimlik doğrulaması etməlidir. Lütfən yenidən sınayın.";
-"AutofillWithBitwardenDescriptionLong" = "Bitwarden, tətbiqlərdə və veb saytlarda hesabınıza daxil olduğunuz zaman parollarınızı və kimlik məlumatlarınızı təklif edə bilər.";
+"AutofillWithBitwardenDescriptionLong" = "Bitwarden, tətbiqlərdə və veb-saytlarda hesabınıza daxil olduğunuz zaman parollarınızı və kimlik məlumatlarınızı təklif edə bilər.";
 "LearnMoreAboutAutofill" = "Avto-doldurma barədə daha ətraflı";
 "TurnOnNow" = "İndi işə sal";
 "AcceptTransfer" = "Transferi qəbul et";
@@ -1047,43 +1134,79 @@
 "Active" = "Aktiv";
 "Canceled" = "Ləğv edildi";
 "PastDue" = "Vaxtı keçmiş";
+"PendingCancellation" = "Ləğvi gözlənilir";
+"Unpaid" = "Ödənilməmiş";
 "UpdatePayment" = "Ödənişi güncəllə";
 "BillingAmount" = "Faktura məbləği";
-"StorageCost" = "Anbar xərci";
+"StorageCost" = "Depolama xərci";
 "Discount" = "Endirim";
 "EstimatedTax" = "Təxmini vergi";
+"Total" = "Cəmi";
 "ManagePlan" = "Planı idarə et";
 "CancelPremium" = "Premium ləğv edildi";
-"CancelNow" = "İndi ləğv et";
+"ExternalLink" = "Xarici keçid";
 "YourNextChargeIsForXDueOnY" = " **%1$@** üçün növbəti ödənişiniz: **%2$@**.";
 "WeCouldNotProcessYourPaymentUpdateYourPaymentMethodDescriptionLong" = "Ödənişinizi emal edə bilmədik. Abunəliyiniz **%1$@** tarixində bitməzdən əvvəl ödəniş üsulunuzu güncəlləyin.";
-"YourSubscriptionWasCanceledOnXResubscribeToContinueUsingDescriptionLong" = "Abunəliyiniz **%1$@** tarixində ləğv ediləcək. Premium özəllikləri istifadə etməyə davam etmək üçün yenidən abunə olun.";
+/* Error message shown when the Premium Plan screen fails to load subscription data, with a prompt to retry. */
+"WeCouldntLoadYourSubscriptionDetailsPleaseRetry" = "Abunəlik məlumatlarınızı yükləyə bilmədik. Lütfən yenidən sınayın.";
+"YourSubscriptionWasCanceledOnXDescriptionLong" = "Abunəliyiniz **%1$@** tarixində ləğv ediləcək. Premium özəllikləri istifadə etməyə davam etmək üçün yenidən abunə olun.";
+"YourSubscriptionWasSuspendedOnXDescriptionLong" = "Abunəliyinizin fəaliyyəti **%1$@** tarixində dayandırılıb. Təkrar aktivləşdirmək üçün lütfən vaxtı keçmiş fakturaları ödəyin.";
+"YourSubscriptionExpiredOnXDescriptionLong" = "Abunəliyinizin müddəti **%1$@** tarixində bitir. Premium özəllikləri istifadə etməyə davam etmək üçün yenidən abunə olun.";
+"YourSubscriptionIsScheduledToCancelOnXDescriptionLong" = "Abunəliyiniz **%1$@** tarixində ləğv ediləcək. Abunəliyinizi bu tarixdən əvvəl təkrar aktivləşdirə bilərsiniz.";
 "PerMonth" = "/ ay";
+/* VoiceOver reading of "PerMonth", spoken instead of shown. */
+"PerMonthVoiceOver" = "aylıq";
 "PerYear" = "/ il";
+/* VoiceOver reading of "PerYear", spoken instead of shown. */
+"PerYearVoiceOver" = "illik";
 "XAmountPerCadence" = "%1$@ %2$@";
+/* %1$@ is an amount and cadence together, e.g. "$1.65 / month". */
+"XCancelAnytime" = "%1$@ · İstənilən vaxt ləğv et";
+/* VoiceOver reading of "XCancelAnytime", spoken instead of shown. */
+"XCancelAnytimeVoiceOver" = "%1$@, İstənilən vaxt ləğv et";
 "NegativeX" = "-%1$@";
 "UnknownStatus" = "Bilinmir";
 "YourSubscriptionStatusIsUnknownVisitTheWebAppDescriptionLong" = "Abunəlik statusunuz müəyyən edilməyib. Daha çox məlumat üçün veb tətbiqi ziyarət edin, ya da ən son versiyaya güncəlləyin.";
-"AtTheMomentPremiumPlanIsNotAvailableDescriptionLong" = "Hazırda premium plan mövcud deyil, lütfən daha sonra yenidən sınayın.";
-"UnlockMoreAdvancedFeaturesWithPremiumPlan" = "Premium planla daha qabaqcıl özəlliklərin kilidini açın.";
+/* Headline on the Premium upgrade screen. */
+"UnlockAdvancedProtection" = "Qabaqcıl qorumanın kilidini aç";
+/* Premium benefit list item. */
+"BreezeThrough2faWithBuiltInCodes" = "Daxili kodlar vasitəsilə 2FA-nı icra et";
+/* Premium benefit list item. */
+"RunReportsToFindRiskyPasswords" = "Riskli parolları tapmaq üçün hesabatları çalışdır";
+/* Premium benefit list item. */
+"KeepDocumentsSafeAndEncrypted" = "Sənədləri əmniyyətdə və şifrlənmiş halda saxla";
+/* Premium benefit list item. */
+"AddATrustedEmergencyContact" = "Güvənilən fövqəladə hal kontaktı əlavə et";
+/* Premium benefit list item. */
+"IdentifyUnsecureWebsites" = "Təhlükəli veb-saytları müəyyənləşdir";
+/* Premium benefit list item. */
+"FlagAccountsWithInactive2fa" = "2FA aktiv olmayan hesabları işarələ";
+/* Premium benefit list item; "Send" is the Bitwarden Send feature name and shouldn't be translated. */
+"ShareFilesSecurelyWithAnyoneUsingSend" = "Send istifadəsi ilə faylları istədiyiniz şəxslə təhlükəsiz formatda paylaşın";
+/* Premium benefit list item. */
+"Receive247PrioritySupport" = "24/7 prioritet dəstək alın";
 "BuiltInAuthenticator" = "Daxili kimlik doğrulayıcı";
 "EmergencyAccess" = "Fövqəladə hal erişimi";
 "PaymentNotReceivedYet" = "Ödəniş hələ alınmayıb";
 "ReturnToStripeInYourBrowserToFinishYourUpgradeDescriptionLong" = "Yüksəltməni tamamlamaq üçün brauzerinizdə Stripe-a qayıdın.";
 "SecureCheckoutDidntLoad" = "Güvənli ödəmə səhifəsi yüklənmədi";
 "WeHadTroubleOpeningThePaymentPageDescriptionLong" = "Ödəniş səhifəsini açmaqla bağlı çətinliyimiz var, yenidən sınayın.";
-"SecureFileStorage" = "Güvənli fayl anbarı";
+"SecureFileStorage" = "Güvənli fayl deposu";
 "BreachMonitoring" = "Pozuntu monitorinqi";
-"UpgradeNow" = "İndi yüksəlt";
 "ConfirmingYourUpgrade" = "Yüksəltmənizi təsdiqləyin…";
 "OpeningCheckout" = "Ödəmə səhifəsi açılır…";
 "UpgradePending" = "Yüksəltmə gözlənilir";
 "YourUpgradeIsBeingProcessedDescriptionLong" = "Yüksəltmə prosesiniz emal olunur. Tamamlanana qədər ödənişsiz planda qalacaqsınız. Yoxlamaq üçün indi sinxronlaşdırın və ya davam edin və özü avtomatik güncəllənəcək.";
 "UpgradedToPremium" = "\"Premium\"a yüksəldildi";
-"ViewPlanDetails" = "Plan məlumatlarına bax";
-"WelcomeToPremiumYouNowHaveAccessDescriptionLong" = "\"Premium\"a xoş gəlmisiniz! Artıq bütün qabaqcıl təhlükəsizlik özəlliklərinə erişiminiz var.";
-"YoullGoToStripeSecureCheckoutToCompleteYourPurchase" = "Satın almanı tamamlamaq üçün Stripe-ın güvənli ödəniş səhifəsinə yönləndiriləcəksiniz.";
-"YoullContinueToHavePremiumAccessUntilX" = "Premium erişiminiz bu tarixə qədər davam edəcək: %1$@.";
+"SubscriptionNeedsAttention" = "Abunəliyinizə nəzər salın";
+"CheckYourPlanForDetails" = "Ayrıntılar üçün planınızı yoxlayın.";
+"ViewPlan" = "Plana bax";
+"YouNowHaveAccessToAdvancedSecurityDescriptionLong" = "Artıq qabaqcıl təhlükəsizlik özəlliklərinə erişə bilərsiniz. Nələrin Premium-a daxil olduğunu öyrənin.";
+"YouNowHaveAccessToAllAdvancedSecurityFeatures" = "Artıq bütün qabaqcıl təhlükəsizlik özəlliklərinə erişiminiz var.";
+/* Footer on the Premium upgrade screen; "Stripe" is the payment processor's name and shouldn't be translated. */
+"YoullCompleteThePurchaseWithStripeSecureCheckout" = "Satın alma prosesini Stripe təhlükəsiz ödəmə ilə tamamlayacaqsınız.";
+"ContinueToStripe" = "Stripe ilə davam edilsin?";
+"YoullBeTakenToStripeToManageYourSubscriptionCancellation" = "Abunəliyinizin ləğvi üçün Stripe-a yönləndiriləcəksiniz.";
 "UserIDCopiedToTheClipboard" = "İstifadəçi kimliyi lövhəyə kopyalandı";
 "UserID" = "İstifadəçi kimliyi";
 "CopyUserID" = "İstifadəçi kimliyini kopyala";
@@ -1091,4 +1214,106 @@
 "ToManageYourPremiumSubscriptionDescriptionLong" = "Premium abunəliyinizi idarə etmək üçün lütfən kompüterdə veb seyfinizə giriş edin.";
 "CheckYourConnectionAndTryAgain" = "Bağlantınızı yoxlayıb yenidən sınayın.";
 "PricingUnavailable" = "Qiymət mövcud deyil";
-"BankAccount" = "Bank account";
+"BankAccount" = "Bank hesabı";
+"BankAccounts" = "Bank hesabları";
+"License" = "Sür. vəsiqəsi";
+"Licenses" = "Sür. vəsiqələri";
+"Passport" = "Pasport";
+"Passports" = "Pasportlar";
+"LicenseDetails" = "Sür. vəs. məlumatları";
+"DateOfBirth" = "Doğum tarixi";
+"IssuingCountry" = "Təqdim edən ölkə";
+"IssuingStateProvince" = "Təqdim edən ştat/əyalət";
+"IssuingAuthority" = "Təqdim edən orqan";
+"IssueDate" = "Təqdim edilmə tarixi";
+"ExpirationDate" = "Bitmə tarixi";
+"LicenseClass" = "Sür. vəs. sinifi";
+"PassportDetails" = "Pasport məlumatları";
+/* Label for the sex/gender field as printed on a passport (e.g. "M", "F", "X"). */
+"Sex" = "Cinsi";
+"BirthPlace" = "Doğum yeri";
+/* Label for the nationality field on a passport (the country a person is a national of). */
+"Nationality" = "Milliyəti";
+/* Label for the category of passport (e.g. "Regular/Tourist", "Diplomatic", "Official"). */
+"PassportType" = "Pasport növü";
+"NationalIdentificationNumber" = "Şəxsiyyət vəsiqəsi nömrəsi";
+/* Label for the government authority or office that issued the passport. */
+"IssuingAuthorityOffice" = "Təqdim edən orqan/ofis";
+"AccountDetails" = "Hesab məlumatları";
+"BankName" = "Bank adı";
+"NameOnAccount" = "Hesabdakı ad";
+"AccountType" = "Hesab növü";
+"BranchNumber" = "Filial nömrəsi";
+"SwiftCode" = "SWIFT kodu";
+"IBAN" = "IBAN";
+"BankContactPhone" = "Bankın əlaqə nömrəsi";
+"CertificateOfDeposit" = "Depozit sertifikatı";
+"Checking" = "Yoxlanılır";
+"InvestmentBrokerage" = "İnvestisiya/brokerlik";
+"LineOfCredit" = "Kredit xətti";
+"MoneyMarket" = "Pul bazarı";
+"Savings" = "YIğımlar";
+"Devices" = "Cihazlar";
+"NoDevicesFound" = "Cihaz tapılmadı";
+"CurrentSession" = "Hazırkı oturum";
+"PendingRequest" = "Gözləyən tələb";
+"Trusted" = "Güvənilən";
+"RecentlyActiveLabel" = "Təzəlikcə aktiv:";
+"FirstLoginLabel" = "İlk giriş:";
+"Today" = "Bu gün";
+"PastSevenDays" = "Son 7 gün";
+"PastFourteenDays" = "Son 14 gün";
+"PastThirtyDays" = "Son 30 gün";
+"OverThirtyDaysAgo" = "30 gündən çox əvvəl";
+"Unknown" = "Bilinmir";
+/* Device display name. %1$@ = category (e.g. "Mobile"), %2$@ = platform (e.g. "iOS"). */
+"DeviceDisplayNameXHyphenY" = "%1$@ - %2$@";
+"Mobile" = "Mobil";
+"BrowserExtension" = "Brauzer uzantısı";
+"WebVault2" = "Veb seyf";
+"Desktop" = "Masaüstü";
+"Cli" = "CLI";
+"Sdk" = "SDK";
+"Server" = "Server";
+/* Accessibility label for the button that clears a field's value. %1$@ is the field's title (e.g. "Date of birth"), so the spoken label reads "Clear Date of birth". */
+"ClearFieldName" = "%1$@ - təmizlə";
+/* Accessibility hint on a collapsed date field announcing that activating it activates the calendar picker. */
+"DoubleTapToActivateThePicker" = "Seçicini aktivləşdirmək üçün cüt toxun";
+/* Accessibility hint on an expanded date field announcing that activating it closes the calendar picker. */
+"DoubleTapToCloseThePicker" = "Seçicini bağlamaq üçün cüt toxun";
+/* VoiceOver announcement posted when a date picker whose range excludes future dates, e.g. date of birth or an issue date, reports landing on today (the latest available day) while scrolling the wheel. */
+"FutureDatesUnavailable" = "Gələcək tarixlər əlçatmazdır";
+"PremiumRequiredTOTPDescriptionLong" = "Authenticator açarı (TOTP) Premium bir özəllikdir. Hazırkı planınızda bu özəlliyə erişim yoxdur.";
+/* Toast shown after a login item is saved. */
+"LoginSaved" = "Giriş məlumatları saxlanıldı";
+/* Toast shown after a card item is saved. */
+"CardSaved" = "Kart saxlanıldı";
+/* Toast shown after an identity item is saved. */
+"IdentitySaved" = "Kimlik saxlanıldı";
+/* Toast shown after a secure note item is saved. */
+"SecureNoteSaved" = "Güvənli qeyd saxlanıldı";
+/* Toast shown after an SSH key item is saved. */
+"SSHKeySaved" = "SSH açarı saxlanıldı";
+/* Toast shown after a bank account item is saved. */
+"BankAccountSaved" = "Bank hesabı saxlanıldı";
+/* Toast shown after a driver's license item is saved. */
+"LicenseSaved" = "Vəsiqə saxlanıldı";
+/* Toast shown after a passport item is saved. */
+"PassportSaved" = "Pasport saxlanıldı";
+"NotNow" = "İndi yox";
+"SyncUnsuccessful" = "Sinxr. uğursuz oldu";
+"WeCouldntSyncYourVaultWithTheServerDescriptionLong" = "Seyfinizi serverlə sinxronlaşdıra bilmədik. Seyfinizdə son dəyişikliklər əks olunmaya bilər. İndi yenidən sınaya bilərsiniz, ya da daha sonra avtomatik sinxronlaşdırılacaq.";
+"TextToShareRequired" = "Paylaşılacaq mətn (tələb olunur)";
+/* Header on the Authenticator export screen, shown above a description of which codes are exported. */
+"IncludedInThisReport" = "Bu hesabata daxildir";
+"OnlyCodesStoredLocallyOnThisDeviceDescriptionLong" = "Yalnız bu cihazda lokal olaraq depolanan kodlar xaricə köçürüləcək. Sinxronlaşdırılmış kodlar daxil deyil.";
+"ConfirmExport" = "Xaricə köçürməni təsdiqlə";
+"ForYourSecurityDontShareOrSendDescriptionLong" = "Bu xaricə köçürmədəki seyf veriləriniz şifrlənməmiş formatdadır. Bu xaricə köçürülmüş faylı güvənli olmayan kanallar (e-poçt kimi) üzərində saxlamamalı və ya göndərməməlisiniz. İşiniz bitdikdən sonra faylı dərhal silin.";
+/* Primary button on the generator screen that opens the add login screen, prefilled with the generated value. */
+"CreateLogin" = "Giriş yarat";
+/* Secondary button on the "Set up autofill" card on the vault screen. Tapping it permanently hides the card. */
+"DontRemindMeAgain" = "Təkrar xatırlatma";
+/* Message on the set up unlock screen during account setup, when only biometric unlock is offered. */
+"SetUpBiometricsToQuicklyAccessDescriptionLong" = "Seyfinizə cəld şəkildə erişmək və giriş məlumatlarınızı avto-doldurmaq üçün biometrik doğrulamanı qurun. Əlavə kilid açma seçənəkləri üçün Ayarlara gedin.";
+/* Field name used in the validation alert shown when saving a Send without a name. */
+"SendName" = "Send adı";

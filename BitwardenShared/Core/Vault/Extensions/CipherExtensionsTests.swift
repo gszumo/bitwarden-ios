@@ -18,12 +18,32 @@ class CipherExtensionsTests: BitwardenTestCase {
         XCTAssertFalse(Cipher.fixture(archivedDate: nil, type: .login).belongsToGroup(.archive))
     }
 
+    /// `belongsToGroup(_:)` returns `true` when the cipher is a bank account type and the group is
+    /// `.bankAccount`.
+    func test_belongsToGroup_bankAccount() {
+        let cipher = Cipher.fixture(type: .bankAccount)
+        XCTAssertTrue(cipher.belongsToGroup(.bankAccount))
+        XCTAssertFalse(cipher.belongsToGroup(.identity))
+        XCTAssertFalse(cipher.belongsToGroup(.login))
+        XCTAssertFalse(Cipher.fixture(type: .identity).belongsToGroup(.bankAccount))
+    }
+
     /// `belongsToGroup(_:)` returns `true` when the cipher is a card type and the group is `.card`.
     func test_belongsToGroup_card() {
         let cipher = Cipher.fixture(type: .card)
         XCTAssertTrue(cipher.belongsToGroup(.card))
         XCTAssertFalse(cipher.belongsToGroup(.login))
         XCTAssertFalse(cipher.belongsToGroup(.identity))
+    }
+
+    /// `belongsToGroup(_:)` returns `true` when the cipher is a driver's license type and the group is
+    /// `.driversLicense`.
+    func test_belongsToGroup_driversLicense() {
+        let cipher = Cipher.fixture(type: .driversLicense)
+        XCTAssertTrue(cipher.belongsToGroup(.driversLicense))
+        XCTAssertFalse(cipher.belongsToGroup(.identity))
+        XCTAssertFalse(cipher.belongsToGroup(.login))
+        XCTAssertFalse(Cipher.fixture(type: .identity).belongsToGroup(.driversLicense))
     }
 
     /// `belongsToGroup(_:)` returns `true` when the cipher is a login type and the group is `.login`.
@@ -40,6 +60,15 @@ class CipherExtensionsTests: BitwardenTestCase {
         XCTAssertTrue(cipher.belongsToGroup(.identity))
         XCTAssertFalse(cipher.belongsToGroup(.card))
         XCTAssertFalse(cipher.belongsToGroup(.login))
+    }
+
+    /// `belongsToGroup(_:)` returns `true` when the cipher is a passport type and the group is `.passport`.
+    func test_belongsToGroup_passport() {
+        let cipher = Cipher.fixture(type: .passport)
+        XCTAssertTrue(cipher.belongsToGroup(.passport))
+        XCTAssertFalse(cipher.belongsToGroup(.identity))
+        XCTAssertFalse(cipher.belongsToGroup(.login))
+        XCTAssertFalse(Cipher.fixture(type: .identity).belongsToGroup(.passport))
     }
 
     /// `belongsToGroup(_:)` returns `true` when the cipher is a secure note type and the group is `.secureNote`.
@@ -68,13 +97,27 @@ class CipherExtensionsTests: BitwardenTestCase {
         XCTAssertTrue(cipher.belongsToGroup(.login))
     }
 
-    /// `belongsToGroup(_:)` returns `false` when the cipher is a login without TOTP and the group is `.totp`.
-    func test_belongsToGroup_totp_noTotp() {
+    /// `belongsToGroup(_:)` returns `true` when the cipher is a blob-encrypted login and the group
+    /// is `.totp`, since the login's TOTP key is only available after decryption.
+    func test_belongsToGroup_totp_blobEncrypted() {
+        let cipher = Cipher.fixture(
+            data: "encrypted-data",
+            login: nil,
+            name: nil,
+            type: .login,
+        )
+        XCTAssertTrue(cipher.belongsToGroup(.totp))
+        XCTAssertTrue(cipher.belongsToGroup(.login))
+    }
+
+    /// `belongsToGroup(_:)` returns `true` when the cipher is a login without TOTP and the group is
+    /// `.totp`, since whether a login has a TOTP key is determined after decryption.
+    func test_belongsToGroup_totp_loginWithoutTotp() {
         let cipher = Cipher.fixture(
             login: .fixture(totp: nil),
             type: .login,
         )
-        XCTAssertFalse(cipher.belongsToGroup(.totp))
+        XCTAssertTrue(cipher.belongsToGroup(.totp))
         XCTAssertTrue(cipher.belongsToGroup(.login))
     }
 

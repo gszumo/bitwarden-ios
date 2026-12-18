@@ -18,12 +18,15 @@ class VaultRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_b
     var cipherEncryptionMediator: MockCipherEncryptionMediator!
     var cipherService: MockCipherService!
     var client: MockHTTPClient!
+    var clientAttachments: MockAttachmentsClientProtocol!
     var clientCiphers: MockCiphersClientProtocol!
     var clientService: MockClientService!
     var collectionHelper: MockCollectionHelper!
     var collectionService: MockCollectionService!
+    var configService: MockConfigService!
     var environmentService: MockEnvironmentService!
     var errorReporter: MockErrorReporter!
+    var fileAPIService: MockFileAPIService!
     var fido2UserInterfaceHelper: MockFido2UserInterfaceHelper!
     var folderService: MockFolderService!
     var nonPremiumAccount = Account.fixture(profile: .fixture(hasPremiumPersonally: false))
@@ -31,6 +34,7 @@ class VaultRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_b
     var premiumAccount = Account.fixture(profile: .fixture(hasPremiumPersonally: true))
     var organizationService: MockOrganizationService!
     var policyService: MockPolicyService!
+    var premiumStatusService: MockPremiumStatusService!
     var stateService: MockStateService!
     var subject: DefaultVaultRepository!
     var syncService: MockSyncService!
@@ -43,7 +47,7 @@ class VaultRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_b
 
     // MARK: Setup & Teardown
 
-    override func setUp() {
+    override func setUp() { // swiftlint:disable:this function_body_length
         super.setUp()
 
         cipherEncryptionMediator = MockCipherEncryptionMediator()
@@ -59,20 +63,24 @@ class VaultRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_b
         clientService = MockClientService()
         collectionHelper = MockCollectionHelper()
         collectionService = MockCollectionService()
-        environmentService = MockEnvironmentService()
+        configService = MockConfigService()
+        environmentService = MockEnvironmentService.withDefaults()
         errorReporter = MockErrorReporter()
+        fileAPIService = MockFileAPIService()
         fido2UserInterfaceHelper = MockFido2UserInterfaceHelper()
         folderService = MockFolderService()
         now = Date(year: 2024, month: 1, day: 18)
         organizationService = MockOrganizationService()
         policyService = MockPolicyService()
+        premiumStatusService = MockPremiumStatusService.withDefaults()
         syncService = MockSyncService()
         timeProvider = MockTimeProvider(.mockTime(now))
-        totpService = MockTOTPService()
+        totpService = MockTOTPService.withDefaults()
         vaultListDirectorStrategyFactory = MockVaultListDirectorStrategyFactory()
         vaultTimeoutService = MockVaultTimeoutService()
         stateService = MockStateService()
 
+        clientAttachments = clientService.mockVault.clientAttachments
         clientCiphers = clientService.mockVault.clientCiphers
 
         vaultListDirectorStrategy = MockVaultListDirectorStrategy()
@@ -86,11 +94,14 @@ class VaultRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_b
             clientService: clientService,
             collectionHelper: collectionHelper,
             collectionService: collectionService,
+            configService: configService,
             environmentService: environmentService,
             errorReporter: errorReporter,
+            fileAPIService: fileAPIService,
             folderService: folderService,
             organizationService: organizationService,
             policyService: policyService,
+            premiumStatusService: premiumStatusService,
             settingsService: MockSettingsService(),
             stateService: stateService,
             syncService: syncService,
@@ -107,17 +118,21 @@ class VaultRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_b
         cipherEncryptionMediator = nil
         cipherService = nil
         client = nil
+        clientAttachments = nil
         clientCiphers = nil
         clientService = nil
         collectionHelper = nil
         collectionService = nil
+        configService = nil
         environmentService = nil
         errorReporter = nil
+        fileAPIService = nil
         fido2UserInterfaceHelper = nil
         folderService = nil
         organizationService = nil
         policyService = nil
         now = nil
+        premiumStatusService = nil
         stateService = nil
         subject = nil
         timeProvider = nil
@@ -132,12 +147,17 @@ class VaultRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_b
     /// `addCipher()` makes the add cipher API request and updates the vault.
     func test_addCipher() async throws {
         let cipher = CipherView.fixture()
-        try await subject.addCipher(cipher)
+        let addedCipherView = CipherView.fixture(id: "1")
+        clientCiphers.decryptClosure = { _ in addedCipherView }
+
+        let result = try await subject.addCipher(cipher)
 
         XCTAssertEqual(clientCiphers.encryptReceivedCipherView, cipher)
 
         XCTAssertEqual(cipherService.addCipherWithServerCiphers.last, Cipher(cipherView: cipher))
+        XCTAssertNil(cipherService.addCipherWithServerEncryptedByKeyId)
         XCTAssertEqual(cipherService.addCipherWithServerEncryptedFor, "1")
+        XCTAssertEqual(result, addedCipherView)
     }
 
     /// `addCipher()` throws an error if encrypting the cipher fails.
@@ -146,6 +166,51 @@ class VaultRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_b
 
         await assertAsyncThrows(error: BitwardenTestError.example) {
             try await subject.addCipher(.fixture())
+        }
+    }
+
+    /// `addCipher()` creates the cipher with the SDK when the SDK cipher operations feature flag
+    /// is enabled.
+    func test_addCipher_sdkCipherOperations() async throws {
+        configService.featureFlagsBool[.sdkCipherOperations] = true
+        let cipher = CipherView.fixture(id: nil, login: .fixture(username: "user"))
+        let addedCipherView = CipherView.fixture(id: "1", login: .fixture(username: "user"))
+        clientCiphers.createReturnValue = addedCipherView
+
+        let result = try await subject.addCipher(cipher)
+
+        XCTAssertEqual(result, addedCipherView)
+        XCTAssertEqual(clientCiphers.createReceivedRequest, try CipherCreateRequest(cipherView: cipher))
+        XCTAssertFalse(clientCiphers.encryptCalled)
+        XCTAssertTrue(cipherService.addCipherWithServerCiphers.isEmpty)
+    }
+
+    /// `addCipher()` creates a cipher containing Fido2 credentials with the SDK when the SDK cipher
+    /// operations feature flag is enabled.
+    func test_addCipher_sdkCipherOperations_fido2Credentials() async throws {
+        configService.featureFlagsBool[.sdkCipherOperations] = true
+        let cipher = CipherView.fixture(
+            id: nil,
+            login: .fixture(fido2Credentials: [.fixture(credentialId: "credential-id")]),
+        )
+        clientCiphers.createReturnValue = .fixture(id: "1")
+
+        try await subject.addCipher(cipher)
+
+        XCTAssertEqual(clientCiphers.createReceivedRequest, try CipherCreateRequest(cipherView: cipher))
+        XCTAssertTrue(cipherService.addCipherWithServerCiphers.isEmpty)
+    }
+
+    /// `addCipher()` throws a `ServerError` if the SDK fails to create the cipher due to a server
+    /// error response.
+    func test_addCipher_sdkCipherOperations_serverError() async throws {
+        configService.featureFlagsBool[.sdkCipherOperations] = true
+        let message = #"error in response: status code 400 Bad Request: {"message":"Error!","object":"error"}"#
+        clientCiphers.createThrowableError = BitwardenSdk.BitwardenError.CreateCipher(.Api(message: message))
+
+        let serverError = ServerError.error(errorResponse: .init(validationErrors: nil, message: "Error!"))
+        await assertAsyncThrows(error: serverError) {
+            try await subject.addCipher(.fixture(id: nil, login: .fixture()))
         }
     }
 
@@ -184,8 +249,8 @@ class VaultRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_b
             CipherView.fixture(id: "2"),
         ]
         let encryptionContexts = [
-            EncryptionContext(encryptedFor: "1", cipher: .fixture(id: "1")),
-            EncryptionContext(encryptedFor: "1", cipher: .fixture(id: "2")),
+            EncryptionContext(encryptedFor: "1", encryptedByKeyId: "key-1", cipher: .fixture(id: "1")),
+            EncryptionContext(encryptedFor: "1", encryptedByKeyId: "key-1", cipher: .fixture(id: "2")),
         ]
         clientCiphers.prepareCiphersForBulkShareReturnValue = encryptionContexts
 
@@ -195,9 +260,8 @@ class VaultRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_b
         XCTAssertEqual(cipherEncryptionMediator.encryptAndUpdateCipherCallsCount, 2)
 
         // Verify bulk share was called.
-        XCTAssertEqual(cipherService.bulkShareCiphersWithServerCiphers.last, encryptionContexts.map(\.cipher))
+        XCTAssertEqual(cipherService.bulkShareCiphersEncryptionContexts.last, encryptionContexts)
         XCTAssertEqual(cipherService.bulkShareCiphersWithServerCollectionIds, ["col-1", "col-2"])
-        XCTAssertEqual(cipherService.bulkShareCiphersWithServerEncryptedFor, "1")
     }
 
     /// `bulkShareCiphers()` migrates attachments without an attachment key.
@@ -253,7 +317,7 @@ class VaultRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_b
         )
 
         let encryptionContexts = [
-            EncryptionContext(encryptedFor: "1", cipher: cipherAfterAttachmentDelete),
+            EncryptionContext(encryptedFor: "1", encryptedByKeyId: "key-1", cipher: cipherAfterAttachmentDelete),
         ]
         clientCiphers.prepareCiphersForBulkShareReturnValue = encryptionContexts
 
@@ -271,9 +335,8 @@ class VaultRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_b
         XCTAssertThrowsError(try Data(contentsOf: decryptUrl))
 
         // Verify bulk share was called.
-        XCTAssertEqual(cipherService.bulkShareCiphersWithServerCiphers.last, encryptionContexts.map(\.cipher))
+        XCTAssertEqual(cipherService.bulkShareCiphersEncryptionContexts.last, encryptionContexts)
         XCTAssertEqual(cipherService.bulkShareCiphersWithServerCollectionIds, ["col-1"])
-        XCTAssertEqual(cipherService.bulkShareCiphersWithServerEncryptedFor, "1")
     }
 
     /// `bulkShareCiphers()` does not call the cipher service when encryption contexts are empty.
@@ -285,7 +348,105 @@ class VaultRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_b
 
         try await subject.bulkShareCiphers(ciphers, newOrganizationId: "org-123", newCollectionIds: ["col-1"])
 
-        XCTAssertTrue(cipherService.bulkShareCiphersWithServerCiphers.isEmpty)
+        XCTAssertTrue(cipherService.bulkShareCiphersEncryptionContexts.isEmpty)
+    }
+
+    /// `bulkShareCiphers()` ensures cipher keys and shares the ciphers with the SDK when the SDK
+    /// cipher operations feature flag is enabled.
+    func test_bulkShareCiphers_sdkCipherOperations() async throws {
+        configService.featureFlagsBool[.sdkCipherOperations] = true
+        let ciphers = [CipherView.fixture(id: "1"), CipherView.fixture(id: "2")]
+        clientCiphers.shareCiphersBulkReturnValue = ciphers
+
+        try await subject.bulkShareCiphers(ciphers, newOrganizationId: "org-123", newCollectionIds: ["col-1"])
+
+        XCTAssertEqual(cipherEncryptionMediator.encryptAndUpdateCipherCallsCount, 2)
+        XCTAssertEqual(clientCiphers.shareCiphersBulkReceivedArguments?.cipherViews, ciphers)
+        XCTAssertEqual(clientCiphers.shareCiphersBulkReceivedArguments?.organizationId, "org-123")
+        XCTAssertEqual(clientCiphers.shareCiphersBulkReceivedArguments?.collectionIds, ["col-1"])
+        XCTAssertFalse(clientCiphers.prepareCiphersForBulkShareCalled)
+        XCTAssertTrue(cipherService.bulkShareCiphersEncryptionContexts.isEmpty)
+    }
+
+    /// `bulkShareCiphers()` migrates attachments without an attachment key before sharing the
+    /// ciphers with the SDK when the SDK cipher operations feature flag is enabled.
+    func test_bulkShareCiphers_sdkCipherOperations_attachmentMigration() async throws {
+        configService.featureFlagsBool[.sdkCipherOperations] = true
+        let account = Account.fixtureAccountLogin()
+        stateService.activeAccount = account
+
+        let cipherWithoutAttachmentKey = CipherView.fixture(
+            attachments: [.fixture(fileName: "file.txt", id: "1", key: nil)],
+            id: "1",
+        )
+        let cipherWithAttachmentKey = CipherView.fixture(
+            attachments: [.fixture(fileName: "file.txt", id: "2", key: "abc")],
+            id: "2",
+        )
+        let cipherAfterAttachmentDelete = Cipher.fixture(
+            attachments: [.fixture(id: "3", fileName: "file.txt", key: "def")],
+            id: "1",
+        )
+        clientAttachments.createAttachmentReturnValue = CreatedAttachment(
+            attachmentId: "3",
+            uploadUrl: "https://example.com/upload",
+            fileUploadType: .direct,
+            cipher: .fixture(id: "1"),
+        )
+        clientAttachments.deleteAttachmentReturnValue = cipherAfterAttachmentDelete
+        cipherService.fetchCipherResult = .success(.fixture(id: "1"))
+
+        let downloadUrl = FileManager.default.temporaryDirectory.appendingPathComponent("file.txt")
+        try Data("📁".utf8).write(to: downloadUrl)
+        cipherService.downloadAttachmentResult = .success(downloadUrl)
+        let attachmentsUrl = try FileManager.default.attachmentsUrl(for: account.profile.userId)
+        try FileManager.default.createDirectory(at: attachmentsUrl, withIntermediateDirectories: true)
+        try Data("🗂️".utf8).write(to: attachmentsUrl.appendingPathComponent("file.txt"))
+
+        clientService.mockVault.clientAttachments.encryptBufferReturnValue = AttachmentEncryptResult(
+            attachment: .fixture(size: "10", fileName: "encrypted-file.txt", key: "key"),
+            contents: Data(),
+        )
+        clientCiphers.shareCiphersBulkReturnValue = []
+
+        try await subject.bulkShareCiphers(
+            [cipherWithoutAttachmentKey, cipherWithAttachmentKey],
+            newOrganizationId: "org-123",
+            newCollectionIds: ["col-1"],
+        )
+
+        XCTAssertEqual(cipherService.downloadAttachmentId, "1")
+        XCTAssertEqual(fileAPIService.uploadCipherAttachmentReceivedArguments?.attachmentId, "3")
+        XCTAssertEqual(clientAttachments.deleteAttachmentReceivedArguments?.attachmentId, "1")
+        XCTAssertNil(cipherService.saveAttachmentWithServerCipher)
+        XCTAssertEqual(
+            clientCiphers.shareCiphersBulkReceivedArguments?.cipherViews,
+            [CipherView(cipher: cipherAfterAttachmentDelete), cipherWithAttachmentKey],
+        )
+        XCTAssertTrue(cipherService.bulkShareCiphersEncryptionContexts.isEmpty)
+    }
+
+    /// `bulkShareCiphers()` doesn't call the SDK if there are no ciphers to share when the SDK
+    /// cipher operations feature flag is enabled.
+    func test_bulkShareCiphers_sdkCipherOperations_empty() async throws {
+        configService.featureFlagsBool[.sdkCipherOperations] = true
+
+        try await subject.bulkShareCiphers([], newOrganizationId: "org-123", newCollectionIds: ["col-1"])
+
+        XCTAssertFalse(clientCiphers.shareCiphersBulkCalled)
+    }
+
+    /// `bulkShareCiphers()` throws a `ServerError` if the SDK fails to share the ciphers due to a
+    /// server error response.
+    func test_bulkShareCiphers_sdkCipherOperations_serverError() async throws {
+        configService.featureFlagsBool[.sdkCipherOperations] = true
+        let message = #"error in response: status code 400 Bad Request: {"message":"Error!","object":"error"}"#
+        clientCiphers.shareCiphersBulkThrowableError = BitwardenSdk.BitwardenError.Cipher(.Api(message: message))
+
+        let serverError = ServerError.error(errorResponse: .init(validationErrors: nil, message: "Error!"))
+        await assertAsyncThrows(error: serverError) {
+            try await subject.bulkShareCiphers([.fixture(id: "1")], newOrganizationId: "1", newCollectionIds: [])
+        }
     }
 
     /// `canShowVaultFilter()` returns true if only org and personal ownership policies are disabled.
@@ -653,8 +814,7 @@ class VaultRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_b
     func test_createAutofillListExcludedCredentialSection_throws() async throws {
         let cipher = CipherView.fixture()
         cipherService.fetchCipherResult = .success(.fixture(id: "1"))
-        clientService.mockPlatform.fido2Mock.decryptFido2AutofillCredentialsMocker
-            .throwing(BitwardenTestError.example)
+        clientService.mockPlatform.mockFido2.getFido2AutofillCredentialsThrowableError = BitwardenTestError.example
 
         await assertAsyncThrows(error: BitwardenTestError.example) {
             _ = try await subject.createAutofillListExcludedCredentialSection(from: cipher)
@@ -689,6 +849,35 @@ class VaultRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_b
         XCTAssertNil(updatedCipher)
     }
 
+    /// `deleteAttachment(withId:cipherId:)` deletes the attachment with the SDK and returns the
+    /// updated cipher when the SDK cipher operations feature flag is enabled.
+    func test_deleteAttachment_sdkCipherOperations() async throws {
+        configService.featureFlagsBool[.sdkCipherOperations] = true
+        clientAttachments.deleteAttachmentReturnValue = .fixture(id: "2")
+
+        let updatedCipher = try await subject.deleteAttachment(withId: "10", cipherId: "2")
+
+        XCTAssertEqual(clientAttachments.deleteAttachmentReceivedArguments?.cipherId, "2")
+        XCTAssertEqual(clientAttachments.deleteAttachmentReceivedArguments?.attachmentId, "10")
+        XCTAssertEqual(updatedCipher, CipherView(cipher: .fixture(id: "2")))
+        XCTAssertNil(cipherService.deleteAttachmentWithServerAttachmentId)
+    }
+
+    /// `deleteAttachment(withId:cipherId:)` throws a `ServerError` if the SDK fails to delete the
+    /// attachment due to a server error response.
+    func test_deleteAttachment_sdkCipherOperations_serverError() async throws {
+        configService.featureFlagsBool[.sdkCipherOperations] = true
+        let message = #"error in response: status code 400 Bad Request: {"message":"Error!","object":"error"}"#
+        clientAttachments.deleteAttachmentThrowableError = BitwardenSdk.BitwardenError.DeleteAttachment(
+            .Api(message: message),
+        )
+
+        let serverError = ServerError.error(errorResponse: .init(validationErrors: nil, message: "Error!"))
+        await assertAsyncThrows(error: serverError) {
+            _ = try await subject.deleteAttachment(withId: "10", cipherId: "2")
+        }
+    }
+
     /// `deleteCipher()` deletes cipher from backend and local storage.
     func test_deleteCipher() async throws {
         cipherService.deleteCipherWithServerResult = .success(())
@@ -696,13 +885,37 @@ class VaultRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_b
         XCTAssertEqual(cipherService.deleteCipherId, "123")
     }
 
-    /// `doesActiveAccountHavePremium()` returns whether the active account has access to premium features.
+    /// `deleteCipher()` deletes the cipher with the SDK when the SDK cipher operations feature flag
+    /// is enabled.
+    func test_deleteCipher_sdkCipherOperations() async throws {
+        configService.featureFlagsBool[.sdkCipherOperations] = true
+
+        try await subject.deleteCipher("123")
+
+        XCTAssertEqual(clientCiphers.deleteReceivedCipherId, "123")
+        XCTAssertNil(cipherService.deleteCipherId)
+    }
+
+    /// `deleteCipher()` throws a `ServerError` if the SDK fails to delete the cipher due to a server
+    /// error response.
+    func test_deleteCipher_sdkCipherOperations_serverError() async throws {
+        configService.featureFlagsBool[.sdkCipherOperations] = true
+        let message = #"error in response: status code 400 Bad Request: {"message":"Error!","object":"error"}"#
+        clientCiphers.deleteThrowableError = BitwardenSdk.BitwardenError.DeleteCipher(.Api(message: message))
+
+        let serverError = ServerError.error(errorResponse: .init(validationErrors: nil, message: "Error!"))
+        await assertAsyncThrows(error: serverError) {
+            try await subject.deleteCipher("123")
+        }
+    }
+
+    /// `doesActiveAccountHavePremium()` returns whether the active account has access to Premium features.
     func test_doesActiveAccountHavePremium() async throws {
-        stateService.doesActiveAccountHavePremiumResult = true
+        premiumStatusService.doesAccountHavePremiumReturnValue = true
         var hasPremium = await subject.doesActiveAccountHavePremium()
         XCTAssertTrue(hasPremium)
 
-        stateService.doesActiveAccountHavePremiumResult = false
+        premiumStatusService.doesAccountHavePremiumReturnValue = false
         hasPremium = await subject.doesActiveAccountHavePremium()
         XCTAssertFalse(hasPremium)
     }
@@ -761,6 +974,454 @@ class VaultRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_b
         }
     }
 
+    /// `existingLogin(matchingUri:username:password:)` returns the login with the same URI,
+    /// username and password.
+    func test_existingLogin() async {
+        let differentPassword = Cipher.fixture(
+            id: "1",
+            login: .fixture(password: "other", uris: [.fixture(uri: "https://example.com")], username: "user"),
+        )
+        let match = Cipher.fixture(
+            id: "2",
+            login: .fixture(password: "pass", uris: [.fixture(uri: "https://example.com")], username: "user"),
+        )
+        prepareExistingLoginCiphers([differentPassword, match])
+
+        let result = await subject.existingLogin(
+            matchingUri: "https://example.com",
+            username: "user",
+            password: "pass",
+        )
+
+        XCTAssertEqual(result, CipherView(cipher: match))
+    }
+
+    /// `existingLogin(matchingUri:username:password:)` matches a login without a username when the
+    /// username is empty.
+    func test_existingLogin_emptyUsername() async {
+        let match = Cipher.fixture(
+            id: "1",
+            login: .fixture(password: "pass", uris: [.fixture(uri: "https://example.com")], username: nil),
+        )
+        prepareExistingLoginCiphers([match])
+
+        let result = await subject.existingLogin(
+            matchingUri: "https://example.com",
+            username: "",
+            password: "pass",
+        )
+
+        XCTAssertEqual(result, CipherView(cipher: match))
+    }
+
+    /// `existingLogin(matchingUri:username:password:)` ignores archived and deleted logins and
+    /// non-login ciphers.
+    func test_existingLogin_ignoresHiddenAndNonLogins() async {
+        let archived = Cipher.fixture(
+            archivedDate: Date(),
+            id: "3",
+            login: .fixture(password: "pass", uris: [.fixture(uri: "https://example.com")], username: "user"),
+        )
+        let deleted = Cipher.fixture(
+            deletedDate: Date(),
+            id: "1",
+            login: .fixture(password: "pass", uris: [.fixture(uri: "https://example.com")], username: "user"),
+        )
+        let secureNote = Cipher.fixture(
+            id: "2",
+            login: .fixture(password: "pass", uris: [.fixture(uri: "https://example.com")], username: "user"),
+            type: .secureNote,
+        )
+        prepareExistingLoginCiphers([archived, deleted, secureNote])
+
+        let result = await subject.existingLogin(
+            matchingUri: "https://example.com",
+            username: "user",
+            password: "pass",
+        )
+
+        XCTAssertNil(result)
+        XCTAssertNil(cipherService.fetchCipherId)
+    }
+
+    /// `existingLogin(matchingUri:username:password:)` doesn't match a login by a URI that's never used
+    /// for AutoFill, since no credential identity is registered for it.
+    func test_existingLogin_ignoresNeverMatchUri() async {
+        prepareExistingLoginCiphers([
+            .fixture(
+                id: "1",
+                login: .fixture(
+                    password: "pass",
+                    uris: [
+                        .fixture(uri: "https://example.com", match: .never),
+                        .fixture(uri: ""),
+                        .fixture(uri: "https://other.com"),
+                    ],
+                    username: "user",
+                ),
+            ),
+        ])
+
+        let result = await subject.existingLogin(
+            matchingUri: "https://example.com",
+            username: "user",
+            password: "pass",
+        )
+
+        XCTAssertNil(result)
+        XCTAssertNil(cipherService.fetchCipherId)
+    }
+
+    /// `existingLogin(matchingUri:username:password:)` matches a login by any of its AutoFill URIs,
+    /// since a credential identity is registered for each of them.
+    func test_existingLogin_matchesAnyAutofillUri() async {
+        let match = Cipher.fixture(
+            id: "1",
+            login: .fixture(
+                password: "pass",
+                uris: [
+                    .fixture(uri: "https://never.com", match: .never),
+                    .fixture(uri: "https://other.com"),
+                    .fixture(uri: "https://example.com"),
+                ],
+                username: "user",
+            ),
+        )
+        prepareExistingLoginCiphers([match])
+
+        let result = await subject.existingLogin(
+            matchingUri: "https://example.com",
+            username: "user",
+            password: "pass",
+        )
+
+        XCTAssertEqual(result, CipherView(cipher: match))
+    }
+
+    /// `existingLogin(matchingUri:username:password:)` matches a login whose URI is matched by domain
+    /// to a request for the same host with a different path, since the login's credential identity
+    /// is registered for the host.
+    func test_existingLogin_domainMatchDifferentPath() async {
+        let match = Cipher.fixture(
+            id: "1",
+            login: .fixture(
+                password: "pass",
+                uris: [.fixture(uri: "https://www.example.com/login", match: .domain)],
+                username: "user",
+            ),
+        )
+        prepareExistingLoginCiphers([match])
+
+        let result = await subject.existingLogin(
+            matchingUri: "https://www.example.com",
+            username: "user",
+            password: "pass",
+        )
+
+        XCTAssertEqual(result, CipherView(cipher: match))
+    }
+
+    /// `existingLogin(matchingUri:username:password:)` doesn't match a login whose URI is matched by
+    /// domain to a request for a different host.
+    func test_existingLogin_domainMatchDifferentHost() async {
+        prepareExistingLoginCiphers([
+            .fixture(
+                id: "1",
+                login: .fixture(
+                    password: "pass",
+                    uris: [.fixture(uri: "https://login.example.com", match: .domain)],
+                    username: "user",
+                ),
+            ),
+        ])
+
+        let result = await subject.existingLogin(
+            matchingUri: "https://www.example.com",
+            username: "user",
+            password: "pass",
+        )
+
+        XCTAssertNil(result)
+    }
+
+    /// `existingLogin(matchingUri:username:password:)` matches a login whose URI is matched by domain
+    /// to a request for a subdomain, since the system matches the login's identity on subdomains, but
+    /// not to a request for the parent domain.
+    func test_existingLogin_domainMatchSubdomain() async {
+        let match = Cipher.fixture(
+            id: "1",
+            login: .fixture(password: "pass", uris: [.fixture(uri: "saucelabs.com", match: .domain)], username: "user"),
+        )
+        prepareExistingLoginCiphers([match])
+
+        var result = await subject.existingLogin(
+            matchingUri: "https://www.saucelabs.com",
+            username: "user",
+            password: "pass",
+        )
+        XCTAssertEqual(result, CipherView(cipher: match))
+
+        prepareExistingLoginCiphers([
+            .fixture(
+                id: "2",
+                login: .fixture(
+                    password: "pass",
+                    uris: [.fixture(uri: "www.webtests.dev", match: .domain)],
+                    username: "user",
+                ),
+            ),
+        ])
+
+        result = await subject.existingLogin(
+            matchingUri: "https://webtests.dev",
+            username: "user",
+            password: "pass",
+        )
+        XCTAssertNil(result)
+    }
+
+    /// `existingLogin(matchingUri:username:password:)` skips desktop app URIs when the
+    /// windows-desktop-autotype-ga feature flag is enabled, since no identity is registered for
+    /// them, but still matches the login by its other URIs.
+    func test_existingLogin_desktopAppURI_flagEnabled() async {
+        configService.featureFlagsBool[.windowsDesktopAutotypeGA] = true
+        let match = Cipher.fixture(
+            id: "1",
+            login: .fixture(
+                password: "pass",
+                uris: [
+                    .fixture(uri: "desktopapp://autotype?version=1.0.0&data=abc"),
+                    .fixture(uri: "https://example.com"),
+                ],
+                username: "user",
+            ),
+        )
+        prepareExistingLoginCiphers([match])
+
+        var result = await subject.existingLogin(
+            matchingUri: "desktopapp://autotype?version=1.0.0&data=abc",
+            username: "user",
+            password: "pass",
+        )
+        XCTAssertNil(result)
+
+        result = await subject.existingLogin(
+            matchingUri: "https://example.com",
+            username: "user",
+            password: "pass",
+        )
+        XCTAssertEqual(result, CipherView(cipher: match))
+    }
+
+    /// `existingLogin(matchingUri:username:password:)` matches a desktop app URI like any other URI
+    /// when the windows-desktop-autotype-ga feature flag is disabled.
+    func test_existingLogin_desktopAppURI_flagDisabled() async {
+        configService.featureFlagsBool[.windowsDesktopAutotypeGA] = false
+        let match = Cipher.fixture(
+            id: "1",
+            login: .fixture(
+                password: "pass",
+                uris: [.fixture(uri: "desktopapp://autotype?version=1.0.0&data=abc")],
+                username: "user",
+            ),
+        )
+        prepareExistingLoginCiphers([match])
+
+        let result = await subject.existingLogin(
+            matchingUri: "desktopapp://autotype?version=1.0.0&data=abc",
+            username: "user",
+            password: "pass",
+        )
+
+        XCTAssertEqual(result, CipherView(cipher: match))
+    }
+
+    /// `existingLogin(matchingUri:username:password:)` doesn't match a login whose URI is matched
+    /// exactly to a request with a different path.
+    func test_existingLogin_exactMatchDifferentPath() async {
+        prepareExistingLoginCiphers([
+            .fixture(
+                id: "1",
+                login: .fixture(
+                    password: "pass",
+                    uris: [.fixture(uri: "https://www.example.com/login", match: .exact)],
+                    username: "user",
+                ),
+            ),
+        ])
+
+        let result = await subject.existingLogin(
+            matchingUri: "https://www.example.com",
+            username: "user",
+            password: "pass",
+        )
+
+        XCTAssertNil(result)
+    }
+
+    /// `existingLogin(matchingUri:username:password:)` matches a login whose URI was saved without a
+    /// scheme or with a trailing slash, since it refers to the same site.
+    func test_existingLogin_uriWithoutSchemeOrWithTrailingSlash() async {
+        let withoutScheme = Cipher.fixture(
+            id: "1",
+            login: .fixture(password: "pass", uris: [.fixture(uri: "www.example.com")], username: "user"),
+        )
+        prepareExistingLoginCiphers([withoutScheme])
+
+        var result = await subject.existingLogin(
+            matchingUri: "https://www.example.com",
+            username: "user",
+            password: "pass",
+        )
+        XCTAssertEqual(result, CipherView(cipher: withoutScheme))
+
+        let withTrailingSlash = Cipher.fixture(
+            id: "2",
+            login: .fixture(password: "pass", uris: [.fixture(uri: "https://www.example.com/")], username: "user"),
+        )
+        prepareExistingLoginCiphers([withTrailingSlash])
+
+        result = await subject.existingLogin(
+            matchingUri: "https://www.example.com",
+            username: "user",
+            password: "pass",
+        )
+        XCTAssertEqual(result, CipherView(cipher: withTrailingSlash))
+    }
+
+    /// `existingLogin(matchingUri:username:password:)` matches a login saved with an `http://` scheme
+    /// and the default match type to an `https://` request, since the login's credential identity is
+    /// registered for the host regardless of the scheme.
+    func test_existingLogin_differentSchemeDefaultMatch() async {
+        let match = Cipher.fixture(
+            id: "1",
+            login: .fixture(password: "pass", uris: [.fixture(uri: "http://www.example.com")], username: "user"),
+        )
+        prepareExistingLoginCiphers([match])
+
+        let result = await subject.existingLogin(
+            matchingUri: "https://www.example.com",
+            username: "user",
+            password: "pass",
+        )
+
+        XCTAssertEqual(result, CipherView(cipher: match))
+    }
+
+    /// `existingLogin(matchingUri:username:password:)` doesn't match a login saved with an explicit
+    /// `http://` scheme and exact matching to an `https://` request, since the scheme is part of the URI.
+    func test_existingLogin_differentSchemeExactMatch() async {
+        prepareExistingLoginCiphers([
+            .fixture(
+                id: "1",
+                login: .fixture(
+                    password: "pass",
+                    uris: [.fixture(uri: "http://www.example.com", match: .exact)],
+                    username: "user",
+                ),
+            ),
+        ])
+
+        let result = await subject.existingLogin(
+            matchingUri: "https://www.example.com",
+            username: "user",
+            password: "pass",
+        )
+
+        XCTAssertNil(result)
+    }
+
+    /// `existingLogin(matchingUri:username:password:)` returns `nil` without fully decrypting any
+    /// cipher when no login has the same URI and username.
+    func test_existingLogin_noCandidates() async {
+        prepareExistingLoginCiphers([
+            .fixture(
+                id: "1",
+                login: .fixture(password: "pass", uris: [.fixture(uri: "https://example.com")], username: "other"),
+            ),
+            .fixture(
+                id: "2",
+                login: .fixture(password: "pass", uris: [.fixture(uri: "https://other.com")], username: "user"),
+            ),
+        ])
+
+        let result = await subject.existingLogin(
+            matchingUri: "https://example.com",
+            username: "user",
+            password: "pass",
+        )
+
+        XCTAssertNil(result)
+        XCTAssertNil(cipherService.fetchCipherId)
+    }
+
+    /// `existingLogin(matchingUri:username:password:)` returns `nil` when the vault has no ciphers.
+    func test_existingLogin_noCiphers() async {
+        cipherService.fetchAllCiphersResult = .success([])
+
+        let result = await subject.existingLogin(
+            matchingUri: "https://example.com",
+            username: "user",
+            password: "pass",
+        )
+
+        XCTAssertNil(result)
+    }
+
+    /// `existingLogin(matchingUri:username:password:)` doesn't match a login whose password is
+    /// canonically equivalent but byte-distinct, since a site may treat them as different passwords.
+    func test_existingLogin_canonicallyEquivalentPassword() async {
+        prepareExistingLoginCiphers([
+            .fixture(
+                id: "1",
+                login: .fixture(password: "\u{00E9}", uris: [.fixture(uri: "https://example.com")], username: "user"),
+            ),
+        ])
+
+        let result = await subject.existingLogin(
+            matchingUri: "https://example.com",
+            username: "user",
+            password: "e\u{0301}",
+        )
+
+        XCTAssertNil(result)
+    }
+
+    /// `existingLogin(matchingUri:username:password:)` doesn't match a login whose username is
+    /// canonically equivalent but byte-distinct.
+    func test_existingLogin_canonicallyEquivalentUsername() async {
+        prepareExistingLoginCiphers([
+            .fixture(
+                id: "1",
+                login: .fixture(password: "pass", uris: [.fixture(uri: "https://example.com")], username: "\u{00E9}"),
+            ),
+        ])
+
+        let result = await subject.existingLogin(
+            matchingUri: "https://example.com",
+            username: "e\u{0301}",
+            password: "pass",
+        )
+
+        XCTAssertNil(result)
+        XCTAssertNil(cipherService.fetchCipherId)
+    }
+
+    /// `existingLogin(matchingUri:username:password:)` logs the error and returns `nil` when fetching
+    /// the ciphers fails.
+    func test_existingLogin_fetchError() async {
+        cipherService.fetchAllCiphersResult = .failure(BitwardenTestError.example)
+
+        let result = await subject.existingLogin(
+            matchingUri: "https://example.com",
+            username: "user",
+            password: "pass",
+        )
+
+        XCTAssertNil(result)
+        XCTAssertEqual(errorReporter.errors as? [BitwardenTestError], [.example])
+    }
+
     /// `fetchCipher(withId:)` returns the cipher if it exists and `nil` otherwise.
     func test_fetchCipher() async throws {
         var cipher = try await subject.fetchCipher(withId: "1")
@@ -786,6 +1447,7 @@ class VaultRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_b
             .fixture(enabled: false, id: "3", name: "Org Disabled"),
             .fixture(id: "4", name: "Org Invited", status: .invited),
             .fixture(id: "5", name: "Org Accepted", status: .accepted),
+            .fixture(id: "6", name: "Org Staged", status: .staged),
         ])
 
         let ownershipOptions = try await subject.fetchCipherOwnershipOptions(includePersonal: true)
@@ -793,7 +1455,7 @@ class VaultRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_b
         XCTAssertEqual(
             ownershipOptions,
             [
-                .personal(email: "user@bitwarden.com"),
+                .personal(displayName: "user@bitwarden.com"),
                 .organization(id: "1", name: "Org1"),
                 .organization(id: "2", name: "Org2"),
             ],
@@ -810,6 +1472,7 @@ class VaultRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_b
             .fixture(enabled: false, id: "3", name: "Org Disabled"),
             .fixture(id: "4", name: "Org Invited", status: .invited),
             .fixture(id: "5", name: "Org Accepted", status: .accepted),
+            .fixture(id: "6", name: "Org Staged", status: .staged),
         ])
 
         let ownershipOptions = try await subject.fetchCipherOwnershipOptions(includePersonal: false)
@@ -829,7 +1492,29 @@ class VaultRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_b
 
         let ownershipOptions = try await subject.fetchCipherOwnershipOptions(includePersonal: true)
 
-        XCTAssertEqual(ownershipOptions, [.personal(email: "user@bitwarden.com")])
+        XCTAssertEqual(ownershipOptions, [.personal(displayName: "user@bitwarden.com")])
+    }
+
+    /// `fetchCipherOwnershipOptions()` shows the account email for the personal option when the
+    /// `.vfo1Foundation` feature flag is disabled.
+    func test_fetchCipherOwnershipOptions_personal_vfo1FoundationDisabled() async throws {
+        stateService.activeAccount = .fixture()
+        configService.featureFlagsBool[.vfo1Foundation] = false
+
+        let ownershipOptions = try await subject.fetchCipherOwnershipOptions(includePersonal: true)
+
+        XCTAssertEqual(ownershipOptions, [.personal(displayName: "user@bitwarden.com")])
+    }
+
+    /// `fetchCipherOwnershipOptions()` shows "My vault" for the personal option when the
+    /// `.vfo1Foundation` feature flag is enabled.
+    func test_fetchCipherOwnershipOptions_personal_vfo1FoundationEnabled() async throws {
+        stateService.activeAccount = .fixture()
+        configService.featureFlagsBool[.vfo1Foundation] = true
+
+        let ownershipOptions = try await subject.fetchCipherOwnershipOptions(includePersonal: true)
+
+        XCTAssertEqual(ownershipOptions, [.personal(displayName: Localizations.myVault)])
     }
 
     /// `fetchCollections(includeReadOnly:)` returns the collections for the user.
@@ -1019,6 +1704,83 @@ class VaultRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_b
         XCTAssertEqual(result, [.secureNote, .identity, .card, .login])
     }
 
+    /// `getItemTypesUserCanCreate()` includes the gated `.bankAccount` and `.driversLicense` types
+    /// when the `.newItemTypes` feature flag is enabled, returning item types in reverse of the order
+    /// they should appear in the add item menu, since the menu content is rendered in reverse so it
+    /// displays correctly when it opens upward from the floating action button.
+    @MainActor
+    func test_getItemTypesUserCanCreate_newItemTypesEnabled() async throws {
+        stateService.activeAccount = .fixture()
+        policyService.policyAppliesToUserPolicies = []
+        configService.featureFlagsBool[.newItemTypes] = true
+
+        let result = await subject.getItemTypesUserCanCreate()
+        XCTAssertTrue(result.contains(.bankAccount))
+        XCTAssertTrue(result.contains(.driversLicense))
+        XCTAssertEqual(
+            result,
+            [.secureNote, .passport, .driversLicense, .identity, .bankAccount, .card, .login],
+        )
+    }
+
+    /// `getItemTypesUserCanCreate()` excludes the gated `.bankAccount` and `.driversLicense` types
+    /// when the `.newItemTypes` feature flag is disabled.
+    @MainActor
+    func test_getItemTypesUserCanCreate_newItemTypesDisabled() async throws {
+        stateService.activeAccount = .fixture()
+        policyService.policyAppliesToUserPolicies = []
+        configService.featureFlagsBool[.newItemTypes] = false
+
+        let result = await subject.getItemTypesUserCanCreate()
+        XCTAssertFalse(result.contains(.bankAccount))
+        XCTAssertFalse(result.contains(.driversLicense))
+    }
+
+    /// `getItemTypesUserCanCreate()` still excludes `.card` under the restrict-item-types policy even
+    /// when the `.newItemTypes` feature flag is enabled.
+    @MainActor
+    func test_getItemTypesUserCanCreate_newItemTypesEnabled_restrictPolicy_excludesCard() async throws {
+        stateService.activeAccount = .fixture()
+        policyService.policyAppliesToUserPolicies = [
+            .fixture(
+                enabled: true,
+                id: "restrict_item_type",
+                organizationId: "org1",
+                type: .restrictItemTypes,
+            ),
+        ]
+        configService.featureFlagsBool[.newItemTypes] = true
+
+        let result = await subject.getItemTypesUserCanCreate()
+        XCTAssertFalse(result.contains(.card))
+        XCTAssertTrue(result.contains(.bankAccount))
+        XCTAssertTrue(result.contains(.driversLicense))
+    }
+
+    /// `getItemTypesUserCanCreate()` includes the gated `.passport` type when the `.newItemTypes`
+    /// feature flag is enabled.
+    @MainActor
+    func test_getItemTypesUserCanCreate_newItemTypesEnabled_includesPassport() async throws {
+        stateService.activeAccount = .fixture()
+        policyService.policyAppliesToUserPolicies = []
+        configService.featureFlagsBool[.newItemTypes] = true
+
+        let result = await subject.getItemTypesUserCanCreate()
+        XCTAssertTrue(result.contains(.passport))
+    }
+
+    /// `getItemTypesUserCanCreate()` excludes the gated `.passport` type when the `.newItemTypes`
+    /// feature flag is disabled.
+    @MainActor
+    func test_getItemTypesUserCanCreate_newItemTypesDisabled_excludesPassport() async throws {
+        stateService.activeAccount = .fixture()
+        policyService.policyAppliesToUserPolicies = []
+        configService.featureFlagsBool[.newItemTypes] = false
+
+        let result = await subject.getItemTypesUserCanCreate()
+        XCTAssertFalse(result.contains(.passport))
+    }
+
     /// `getTOTPKeyIfAllowedToCopy(cipher:)` return the TOTP key when cipher has TOTP key,
     /// is enable to auto copy the TOTP and cipher organization uses TOTP.
     func test_getTOTPKeyIfAllowedToCopy_orgUsesTOTP() async throws {
@@ -1037,7 +1799,7 @@ class VaultRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_b
     func test_getTOTPKeyIfAllowedToCopy_accountHasPremium() async throws {
         stateService.activeAccount = .fixture()
         stateService.disableAutoTotpCopyByUserId["1"] = false
-        stateService.doesActiveAccountHavePremiumResult = true
+        premiumStatusService.doesAccountHavePremiumReturnValue = true
         let totpKey = try await subject.getTOTPKeyIfAllowedToCopy(cipher: .fixture(
             login: .fixture(totp: "123"),
             organizationUseTotp: false,
@@ -1051,7 +1813,7 @@ class VaultRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_b
     func test_getTOTPKeyIfAllowedToCopy_orgUsesTOTPAndAccountHasPremium() async throws {
         stateService.activeAccount = .fixture()
         stateService.disableAutoTotpCopyByUserId["1"] = false
-        stateService.doesActiveAccountHavePremiumResult = true
+        premiumStatusService.doesAccountHavePremiumReturnValue = true
         let totpKey = try await subject.getTOTPKeyIfAllowedToCopy(cipher: .fixture(
             login: .fixture(totp: "123"),
             organizationUseTotp: true,
@@ -1095,7 +1857,7 @@ class VaultRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_b
     /// and cipher organization doesn't use TOTP and active account doesn't have premiium.
     func test_getTOTPKeyIfAllowedToCopy_totpNotAuthorized_returnsNil() async throws {
         stateService.activeAccount = .fixture()
-        totpService.isTotpAuthorizedResult = false
+        totpService.isTotpAuthorizedReturnValue = false
 
         let totpKey = try await subject.getTOTPKeyIfAllowedToCopy(cipher: .fixture(
             login: .fixture(totp: "123"),
@@ -1236,7 +1998,7 @@ class VaultRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_b
         )
 
         // Verify that bulkShareCiphers was called with the correct cipher IDs.
-        let sharedCipherIds = cipherService.bulkShareCiphersWithServerCiphers.first?.compactMap(\.id)
+        let sharedCipherIds = cipherService.bulkShareCiphersEncryptionContexts.first?.compactMap(\.cipher.id)
         XCTAssertEqual(sharedCipherIds?.sorted(), ["1", "2", "4"])
         XCTAssertEqual(cipherService.bulkShareCiphersWithServerCollectionIds, ["default-collection-id"])
     }
@@ -1257,7 +2019,7 @@ class VaultRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_b
         try await subject.migratePersonalVault(to: "target-org")
 
         // Verify that no bulk share was attempted.
-        XCTAssertTrue(cipherService.bulkShareCiphersWithServerCiphers.isEmpty)
+        XCTAssertTrue(cipherService.bulkShareCiphersEncryptionContexts.isEmpty)
     }
 
     /// `migratePersonalVault(to:)` throws an error when no default collection is found.
@@ -1372,6 +2134,7 @@ class VaultRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_b
         stateService.activeAccount = .fixtureAccountLogin()
 
         let cipher = CipherView.fixture()
+        clientCiphers.moveToOrganizationReturnValue = cipher
         try await subject.shareCipher(cipher, newOrganizationId: "5", newCollectionIds: ["6", "7"])
 
         let updatedCipher = cipher.update(collectionIds: ["6", "7"])
@@ -1382,6 +2145,7 @@ class VaultRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_b
         XCTAssertEqual(clientCiphers.moveToOrganizationReceivedArguments?.organizationId, "5")
 
         XCTAssertEqual(cipherService.shareCipherWithServerCiphers.last, Cipher(cipherView: updatedCipher))
+        XCTAssertNil(cipherService.shareCipherWithServerEncryptedByKeyId)
         XCTAssertEqual(cipherService.shareCipherWithServerEncryptedFor, "1")
     }
 
@@ -1459,6 +2223,88 @@ class VaultRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_b
         XCTAssertEqual(clientCiphers.moveToOrganizationReceivedArguments?.organizationId, "5")
     }
 
+    /// `shareCipher()` ensures the cipher has a key and shares the cipher with the SDK when the SDK
+    /// cipher operations feature flag is enabled.
+    func test_shareCipher_sdkCipherOperations() async throws {
+        configService.featureFlagsBool[.sdkCipherOperations] = true
+        let cipher = CipherView.fixture(id: "1")
+        clientCiphers.shareCipherReturnValue = cipher
+
+        try await subject.shareCipher(cipher, newOrganizationId: "5", newCollectionIds: ["6", "7"])
+
+        XCTAssertEqual(cipherEncryptionMediator.encryptAndUpdateCipherReceivedCipherView, cipher)
+        let arguments = try XCTUnwrap(clientCiphers.shareCipherReceivedArguments)
+        XCTAssertEqual(arguments.cipherView, cipher)
+        XCTAssertEqual(arguments.organizationId, "5")
+        XCTAssertEqual(arguments.collectionIds, ["6", "7"])
+        XCTAssertNil(arguments.originalCipherView)
+        XCTAssertFalse(clientCiphers.moveToOrganizationCalled)
+        XCTAssertTrue(cipherService.shareCipherWithServerCiphers.isEmpty)
+    }
+
+    /// `shareCipher()` migrates any attachments without an attachment key before sharing the cipher
+    /// with the SDK when the SDK cipher operations feature flag is enabled.
+    func test_shareCipher_sdkCipherOperations_attachmentMigration() async throws {
+        configService.featureFlagsBool[.sdkCipherOperations] = true
+        let account = Account.fixtureAccountLogin()
+        stateService.activeAccount = account
+
+        let cipherViewOriginal = CipherView.fixture(
+            attachments: [.fixture(fileName: "file.txt", id: "1", key: nil)],
+            id: "1",
+        )
+        let cipherAfterAttachmentDelete = Cipher.fixture(
+            attachments: [.fixture(id: "2", fileName: "file.txt", key: "def")],
+            id: "1",
+        )
+        clientAttachments.createAttachmentReturnValue = CreatedAttachment(
+            attachmentId: "3",
+            uploadUrl: "https://example.com/upload",
+            fileUploadType: .direct,
+            cipher: .fixture(id: "1"),
+        )
+        clientAttachments.deleteAttachmentReturnValue = cipherAfterAttachmentDelete
+        cipherService.fetchCipherResult = .success(.fixture(id: "1"))
+
+        let downloadUrl = FileManager.default.temporaryDirectory.appendingPathComponent("file.txt")
+        try Data("📁".utf8).write(to: downloadUrl)
+        cipherService.downloadAttachmentResult = .success(downloadUrl)
+        let attachmentsUrl = try FileManager.default.attachmentsUrl(for: account.profile.userId)
+        try FileManager.default.createDirectory(at: attachmentsUrl, withIntermediateDirectories: true)
+        try Data("🗂️".utf8).write(to: attachmentsUrl.appendingPathComponent("file.txt"))
+
+        clientService.mockVault.clientAttachments.encryptBufferReturnValue = AttachmentEncryptResult(
+            attachment: .fixture(size: "10", fileName: "encrypted-file.txt", key: "key"),
+            contents: Data(),
+        )
+        clientCiphers.shareCipherReturnValue = .fixture(id: "1")
+
+        try await subject.shareCipher(cipherViewOriginal, newOrganizationId: "5", newCollectionIds: ["6"])
+
+        XCTAssertEqual(cipherService.downloadAttachmentId, "1")
+        XCTAssertEqual(fileAPIService.uploadCipherAttachmentReceivedArguments?.attachmentId, "3")
+        XCTAssertEqual(clientAttachments.deleteAttachmentReceivedArguments?.attachmentId, "1")
+        XCTAssertNil(cipherService.saveAttachmentWithServerCipher)
+        XCTAssertEqual(
+            clientCiphers.shareCipherReceivedArguments?.cipherView,
+            CipherView(cipher: cipherAfterAttachmentDelete),
+        )
+        XCTAssertTrue(cipherService.shareCipherWithServerCiphers.isEmpty)
+    }
+
+    /// `shareCipher()` throws a `ServerError` if the SDK fails to share the cipher due to a server
+    /// error response.
+    func test_shareCipher_sdkCipherOperations_serverError() async throws {
+        configService.featureFlagsBool[.sdkCipherOperations] = true
+        let message = #"error in response: status code 400 Bad Request: {"message":"Error!","object":"error"}"#
+        clientCiphers.shareCipherThrowableError = BitwardenSdk.BitwardenError.Cipher(.Api(message: message))
+
+        let serverError = ServerError.error(errorResponse: .init(validationErrors: nil, message: "Error!"))
+        await assertAsyncThrows(error: serverError) {
+            try await subject.shareCipher(.fixture(id: "1"), newOrganizationId: "5", newCollectionIds: [])
+        }
+    }
+
     /// `updateCipherCollections()` throws an error if one occurs.
     func test_updateCipherCollections_error() async throws {
         cipherService.updateCipherCollectionsWithServerResult = .failure(BitwardenTestError.example)
@@ -1479,11 +2325,11 @@ class VaultRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_b
         XCTAssertEqual(cipherEncryptionMediator.encryptAndUpdateCipherReceivedCipherView, cipher)
     }
 
-    /// `updateCipherCollections()` unarchives the cipher when it's updated and user doesn't have premium.
+    /// `updateCipherCollections()` unarchives the cipher when it's updated and user doesn't have Premium.
     @MainActor
     func test_updateCipherCollections_unarchivesNonPremiumUser() async throws {
         stateService.activeAccount = nonPremiumAccount
-        stateService.doesActiveAccountHavePremiumResult = false
+        premiumStatusService.doesAccountHavePremiumReturnValue = false
 
         let archivedCipher = CipherView.fixture(archivedDate: .now, id: "123")
         try await subject.updateCipherCollections(archivedCipher)
@@ -1497,11 +2343,11 @@ class VaultRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_b
         )
     }
 
-    /// `updateCipherCollections()` does NOT unarchive the cipher when user has premium.
+    /// `updateCipherCollections()` does NOT unarchive the cipher when user has Premium.
     @MainActor
     func test_updateCipherCollections_doesNotUnarchivePremiumUser() async throws {
         stateService.activeAccount = premiumAccount
-        stateService.doesActiveAccountHavePremiumResult = true
+        premiumStatusService.doesAccountHavePremiumReturnValue = true
 
         let archivedCipher = CipherView.fixture(archivedDate: .now, id: "123")
         try await subject.updateCipherCollections(archivedCipher)
@@ -1518,7 +2364,7 @@ class VaultRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_b
     @MainActor
     func test_updateCipherCollections_notArchivedCipher() async throws {
         stateService.activeAccount = nonPremiumAccount
-        stateService.doesActiveAccountHavePremiumResult = false
+        premiumStatusService.doesAccountHavePremiumReturnValue = false
 
         let cipher = CipherView.fixture(archivedDate: nil, id: "123")
         try await subject.updateCipherCollections(cipher)
@@ -1529,6 +2375,84 @@ class VaultRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_b
             cipherService.updateCipherCollectionsWithServerCiphers,
             [Cipher(cipherView: cipher)],
         )
+    }
+
+    /// `updateCipherCollections()` updates the cipher's collections with the SDK when the SDK cipher
+    /// operations feature flag is enabled.
+    func test_updateCipherCollections_sdkCipherOperations() async throws {
+        configService.featureFlagsBool[.sdkCipherOperations] = true
+        stateService.activeAccount = .fixture()
+        let cipher = CipherView.fixture(collectionIds: ["1", "2"], id: "123")
+        clientCiphers.updateCollectionReturnValue = cipher
+
+        try await subject.updateCipherCollections(cipher)
+
+        XCTAssertEqual(clientCiphers.updateCollectionReceivedArguments?.cipherId, "123")
+        XCTAssertEqual(clientCiphers.updateCollectionReceivedArguments?.collectionIds, ["1", "2"])
+        XCTAssertEqual(clientService.mockVaultUserId, "1")
+        XCTAssertFalse(cipherEncryptionMediator.encryptAndUpdateCipherCalled)
+        XCTAssertTrue(cipherService.updateCipherCollectionsWithServerCiphers.isEmpty)
+        XCTAssertNil(cipherService.deleteCipherWithLocalStorageId)
+    }
+
+    /// `updateCipherCollections()` removes the cipher from local storage for the user that updated
+    /// it if the user no longer has access to it after updating its collections with the SDK.
+    func test_updateCipherCollections_sdkCipherOperations_lostAccess() async throws {
+        configService.featureFlagsBool[.sdkCipherOperations] = true
+        stateService.activeAccount = .fixture()
+        clientCiphers.updateCollectionThrowableError = BitwardenSdk.BitwardenError.EditCipher(
+            .MissingField(message: "Missing field cipher"),
+        )
+
+        try await subject.updateCipherCollections(.fixture(collectionIds: ["1"], id: "123"))
+
+        XCTAssertEqual(cipherService.deleteCipherWithLocalStorageId, "123")
+        XCTAssertEqual(cipherService.deleteCipherWithLocalStorageUserId, "1")
+        XCTAssertEqual(clientService.mockVaultUserId, "1")
+    }
+
+    /// `updateCipherCollections()` throws if the cipher doesn't have an ID when the SDK cipher
+    /// operations feature flag is enabled.
+    func test_updateCipherCollections_sdkCipherOperations_missingId() async throws {
+        configService.featureFlagsBool[.sdkCipherOperations] = true
+
+        await assertAsyncThrows(error: CipherAPIServiceError.updateMissingId) {
+            try await subject.updateCipherCollections(.fixture(id: nil))
+        }
+        XCTAssertFalse(clientCiphers.updateCollectionCalled)
+    }
+
+    /// `updateCipherCollections()` throws a `ServerError` if the SDK fails to update the cipher's
+    /// collections due to a server error response.
+    func test_updateCipherCollections_sdkCipherOperations_serverError() async throws {
+        configService.featureFlagsBool[.sdkCipherOperations] = true
+        stateService.activeAccount = .fixture()
+        let message = #"error in response: status code 400 Bad Request: {"message":"Error!","object":"error"}"#
+        clientCiphers.updateCollectionThrowableError = BitwardenSdk.BitwardenError.EditCipher(
+            .Api(message: message),
+        )
+
+        let serverError = ServerError.error(errorResponse: .init(validationErrors: nil, message: "Error!"))
+        await assertAsyncThrows(error: serverError) {
+            try await subject.updateCipherCollections(.fixture(id: "123"))
+        }
+        XCTAssertNil(cipherService.deleteCipherWithLocalStorageId)
+    }
+
+    /// `updateCipherCollections()` unarchives the cipher when the user doesn't have Premium and the
+    /// SDK cipher operations feature flag is enabled.
+    @MainActor
+    func test_updateCipherCollections_sdkCipherOperations_unarchivesNonPremiumUser() async throws {
+        configService.featureFlagsBool[.sdkCipherOperations] = true
+        stateService.activeAccount = nonPremiumAccount
+        premiumStatusService.doesAccountHavePremiumReturnValue = false
+        let archivedCipher = CipherView.fixture(archivedDate: .now, collectionIds: ["1"], id: "123")
+        clientCiphers.updateCollectionReturnValue = archivedCipher
+
+        try await subject.updateCipherCollections(archivedCipher)
+
+        XCTAssertEqual(clientCiphers.updateCollectionCallsCount, 1)
+        XCTAssertEqual(clientCiphers.updateCollectionReceivedArguments?.collectionIds, ["1"])
     }
 
     /// `updateCipher()` throws on encryption errors.
@@ -1549,14 +2473,15 @@ class VaultRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_b
         try await subject.updateCipher(cipher)
 
         XCTAssertEqual(clientCiphers.encryptReceivedCipherView, cipher)
+        XCTAssertNil(cipherService.updateCipherWithServerEncryptedByKeyId)
         XCTAssertEqual(cipherService.updateCipherWithServerEncryptedFor, "1")
     }
 
-    /// `updateCipher()` unarchives the cipher when it's updated and user doesn't have premium.
+    /// `updateCipher()` unarchives the cipher when it's updated and user doesn't have Premium.
     @MainActor
     func test_updateCipher_unarchivesNonPremiumUser() async throws {
         stateService.activeAccount = nonPremiumAccount
-        stateService.doesActiveAccountHavePremiumResult = false
+        premiumStatusService.doesAccountHavePremiumReturnValue = false
         client.result = .httpSuccess(testData: .cipherResponse)
 
         let archivedCipher = CipherView.fixture(archivedDate: .now, id: "123")
@@ -1565,14 +2490,15 @@ class VaultRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_b
         // Verify cipher was unarchived before updating
         let unarchivedCipher = archivedCipher.update(archivedDate: nil)
         XCTAssertEqual(clientCiphers.encryptReceivedCipherView, unarchivedCipher)
+        XCTAssertNil(cipherService.updateCipherWithServerEncryptedByKeyId)
         XCTAssertEqual(cipherService.updateCipherWithServerEncryptedFor, "1")
     }
 
-    /// `updateCipher()` does NOT unarchive the cipher when user has premium.
+    /// `updateCipher()` does NOT unarchive the cipher when user has Premium.
     @MainActor
     func test_updateCipher_doesNotUnarchivePremiumUser() async throws {
         stateService.activeAccount = premiumAccount
-        stateService.doesActiveAccountHavePremiumResult = true
+        premiumStatusService.doesAccountHavePremiumReturnValue = true
         client.result = .httpSuccess(testData: .cipherResponse)
 
         let archivedCipher = CipherView.fixture(archivedDate: .now, id: "123")
@@ -1580,6 +2506,7 @@ class VaultRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_b
 
         // Verify cipher was NOT unarchived (kept archived)
         XCTAssertEqual(clientCiphers.encryptReceivedCipherView, archivedCipher)
+        XCTAssertNil(cipherService.updateCipherWithServerEncryptedByKeyId)
         XCTAssertEqual(cipherService.updateCipherWithServerEncryptedFor, "1")
     }
 
@@ -1587,7 +2514,7 @@ class VaultRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_b
     @MainActor
     func test_updateCipher_notArchivedCipher() async throws {
         stateService.activeAccount = nonPremiumAccount
-        stateService.doesActiveAccountHavePremiumResult = false
+        premiumStatusService.doesAccountHavePremiumReturnValue = false
         client.result = .httpSuccess(testData: .cipherResponse)
 
         let cipher = CipherView.fixture(archivedDate: nil, id: "123")
@@ -1595,7 +2522,75 @@ class VaultRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_b
 
         // Verify cipher was updated normally (no changes)
         XCTAssertEqual(clientCiphers.encryptReceivedCipherView, cipher)
+        XCTAssertNil(cipherService.updateCipherWithServerEncryptedByKeyId)
         XCTAssertEqual(cipherService.updateCipherWithServerEncryptedFor, "1")
+    }
+
+    /// `updateCipher()` edits the cipher with the SDK when the SDK cipher operations feature flag
+    /// is enabled.
+    func test_updateCipher_sdkCipherOperations() async throws {
+        configService.featureFlagsBool[.sdkCipherOperations] = true
+        let cipher = CipherView.fixture(id: "123", key: "key", login: .fixture(password: "new"))
+        clientCiphers.editReturnValue = cipher
+
+        try await subject.updateCipher(cipher)
+
+        XCTAssertEqual(clientCiphers.editReceivedRequest, try CipherEditRequest(cipherView: cipher))
+        XCTAssertFalse(clientCiphers.encryptCalled)
+        XCTAssertTrue(cipherService.updateCipherWithServerCiphers.isEmpty)
+    }
+
+    /// `updateCipher()` only updates the folder and favorite status with the SDK when the user
+    /// can't edit the cipher and the SDK cipher operations feature flag is enabled.
+    func test_updateCipher_sdkCipherOperations_cannotEdit() async throws {
+        configService.featureFlagsBool[.sdkCipherOperations] = true
+        let cipher = CipherView.fixture(edit: false, favorite: true, folderId: "folder", id: "123")
+        clientCiphers.editPartialReturnValue = cipher
+
+        try await subject.updateCipher(cipher)
+
+        XCTAssertEqual(
+            clientCiphers.editPartialReceivedRequest,
+            CipherPartialEditRequest(id: "123", folderId: "folder", favorite: true),
+        )
+        XCTAssertFalse(clientCiphers.editCalled)
+        XCTAssertTrue(cipherService.updateCipherWithServerCiphers.isEmpty)
+    }
+
+    /// `updateCipher()` unarchives the cipher when the user doesn't have Premium and the SDK cipher
+    /// operations feature flag is enabled.
+    func test_updateCipher_sdkCipherOperations_unarchivesNonPremiumUser() async throws {
+        configService.featureFlagsBool[.sdkCipherOperations] = true
+        stateService.activeAccount = nonPremiumAccount
+        premiumStatusService.doesAccountHavePremiumReturnValue = false
+        let archivedCipher = CipherView.fixture(archivedDate: .now, id: "123", login: .fixture())
+        clientCiphers.editReturnValue = archivedCipher
+
+        try await subject.updateCipher(archivedCipher)
+
+        XCTAssertNil(clientCiphers.editReceivedRequest?.archivedDate)
+        XCTAssertEqual(
+            clientCiphers.editReceivedRequest,
+            try CipherEditRequest(cipherView: archivedCipher.update(archivedDate: nil)),
+        )
+    }
+
+    /// `updateCipher()` throws a `ServerError` if the SDK fails to edit the cipher because it's out
+    /// of date.
+    func test_updateCipher_sdkCipherOperations_outOfDate() async throws {
+        configService.featureFlagsBool[.sdkCipherOperations] = true
+        let message = #"error in response: status code 400 Bad Request: {"message":"The cipher you are "#
+            + #"updating is out of date.","object":"error"}"#
+        clientCiphers.editThrowableError = BitwardenSdk.BitwardenError.EditCipher(.Api(message: message))
+
+        await assertAsyncThrows(
+            error: ServerError.error(errorResponse: .init(
+                validationErrors: nil,
+                message: "The cipher you are updating is out of date.",
+            )),
+        ) {
+            try await subject.updateCipher(.fixture(id: "123", login: .fixture()))
+        }
     }
 
     /// `cipherDetailsPublisher(id:)` returns a publisher for the details of a cipher in the vault.
@@ -1688,6 +2683,33 @@ class VaultRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_b
         XCTAssertEqual(cipherEncryptionMediator.encryptAndUpdateCipherReceivedCipherView?.id, "123")
     }
 
+    /// `restoreCipher()` restores the cipher with the SDK when the SDK cipher operations feature
+    /// flag is enabled.
+    func test_restoreCipher_sdkCipherOperations() async throws {
+        configService.featureFlagsBool[.sdkCipherOperations] = true
+        let cipherView = CipherView.fixture(deletedDate: .now, id: "123")
+        clientCiphers.restoreReturnValue = cipherView.update(deletedDate: nil)
+
+        try await subject.restoreCipher(cipherView)
+
+        XCTAssertEqual(clientCiphers.restoreReceivedCipherId, "123")
+        XCTAssertFalse(cipherEncryptionMediator.encryptAndUpdateCipherCalled)
+        XCTAssertNil(cipherService.restoredCipherId)
+    }
+
+    /// `restoreCipher()` throws a `ServerError` if the SDK fails to restore the cipher due to a
+    /// server error response.
+    func test_restoreCipher_sdkCipherOperations_serverError() async throws {
+        configService.featureFlagsBool[.sdkCipherOperations] = true
+        let message = #"error in response: status code 400 Bad Request: {"message":"Error!","object":"error"}"#
+        clientCiphers.restoreThrowableError = BitwardenSdk.BitwardenError.RestoreCipher(.Api(message: message))
+
+        let serverError = ServerError.error(errorResponse: .init(validationErrors: nil, message: "Error!"))
+        await assertAsyncThrows(error: serverError) {
+            try await subject.restoreCipher(.fixture(deletedDate: .now, id: "123"))
+        }
+    }
+
     /// `saveAttachment(cipherView:fileData:fileName:)` saves the attachment to the cipher.
     func test_saveAttachment() async throws {
         cipherService.saveAttachmentWithServerResult = .success(.fixture(id: "42"))
@@ -1716,6 +2738,160 @@ class VaultRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_b
         XCTAssertEqual(updatedCipher.id, "42")
     }
 
+    /// `saveAttachment(cipherView:fileData:fileName:)` creates the attachment with the SDK, uploads
+    /// the file, and returns the updated cipher when the SDK cipher operations feature flag is
+    /// enabled.
+    func test_saveAttachment_sdkCipherOperations() async throws {
+        configService.featureFlagsBool[.sdkCipherOperations] = true
+        let revisionDate = Date(year: 2024, month: 2, day: 3)
+        let cipherView = CipherView.fixture(id: "1", revisionDate: revisionDate)
+        let encryptedContents = Data("encrypted".utf8)
+        clientAttachments.encryptBufferReturnValue = AttachmentEncryptResult(
+            attachment: .fixture(size: "9", fileName: "encrypted-name", key: "attachment-key"),
+            contents: encryptedContents,
+        )
+        clientAttachments.createAttachmentReturnValue = CreatedAttachment(
+            attachmentId: "attachment-1",
+            uploadUrl: "https://example.com/upload",
+            fileUploadType: .azure,
+            cipher: .fixture(id: "42"),
+        )
+
+        let updatedCipher = try await subject.saveAttachment(
+            cipherView: cipherView,
+            fileData: Data("unencrypted".utf8),
+            fileName: "file.txt",
+        )
+
+        XCTAssertEqual(updatedCipher, CipherView(cipher: .fixture(id: "42")))
+        XCTAssertEqual(cipherEncryptionMediator.encryptAndUpdateCipherReceivedCipherView, cipherView)
+        XCTAssertEqual(clientAttachments.createAttachmentReceivedArguments?.cipherId, "1")
+        XCTAssertEqual(
+            clientAttachments.createAttachmentReceivedArguments?.request,
+            CreateAttachmentRequest(
+                key: "attachment-key",
+                fileName: "encrypted-name",
+                fileSize: 9,
+                lastKnownRevisionDate: revisionDate,
+            ),
+        )
+        let uploadArguments = try XCTUnwrap(fileAPIService.uploadCipherAttachmentReceivedArguments)
+        XCTAssertEqual(uploadArguments.attachmentId, "attachment-1")
+        XCTAssertEqual(uploadArguments.cipherId, "1")
+        XCTAssertEqual(uploadArguments.data, encryptedContents)
+        XCTAssertEqual(uploadArguments.fileName, "encrypted-name")
+        XCTAssertEqual(uploadArguments.type, .azure)
+        XCTAssertEqual(uploadArguments.url, URL(string: "https://example.com/upload"))
+        XCTAssertFalse(clientAttachments.deleteAttachmentCalled)
+        XCTAssertNil(cipherService.saveAttachmentWithServerCipher)
+    }
+
+    /// `saveAttachment(cipherView:fileData:fileName:)` uploads the file directly to the server when
+    /// the SDK returns the direct upload type.
+    func test_saveAttachment_sdkCipherOperations_directUpload() async throws {
+        configService.featureFlagsBool[.sdkCipherOperations] = true
+        clientAttachments.encryptBufferReturnValue = AttachmentEncryptResult(
+            attachment: .fixture(size: "9", fileName: "encrypted-name", key: "attachment-key"),
+            contents: Data(),
+        )
+        clientAttachments.createAttachmentReturnValue = CreatedAttachment(
+            attachmentId: "attachment-1",
+            uploadUrl: "https://example.com/attachment-1",
+            fileUploadType: .direct,
+            cipher: .fixture(id: "1"),
+        )
+
+        _ = try await subject.saveAttachment(cipherView: .fixture(id: "1"), fileData: Data(), fileName: "file.txt")
+
+        XCTAssertEqual(fileAPIService.uploadCipherAttachmentReceivedArguments?.type, .direct)
+    }
+
+    /// `saveAttachment(cipherView:fileData:fileName:)` deletes the created attachment and rethrows
+    /// the error if uploading the file fails.
+    func test_saveAttachment_sdkCipherOperations_uploadError() async throws {
+        configService.featureFlagsBool[.sdkCipherOperations] = true
+        clientAttachments.encryptBufferReturnValue = AttachmentEncryptResult(
+            attachment: .fixture(size: "9", fileName: "encrypted-name", key: "attachment-key"),
+            contents: Data(),
+        )
+        clientAttachments.createAttachmentReturnValue = CreatedAttachment(
+            attachmentId: "attachment-1",
+            uploadUrl: "https://example.com/upload",
+            fileUploadType: .azure,
+            cipher: .fixture(id: "1"),
+        )
+        clientAttachments.deleteAttachmentReturnValue = .fixture(id: "1")
+        fileAPIService.uploadCipherAttachmentThrowableError = BitwardenTestError.example
+
+        await assertAsyncThrows(error: BitwardenTestError.example) {
+            _ = try await subject.saveAttachment(cipherView: .fixture(id: "1"), fileData: Data(), fileName: "file.txt")
+        }
+
+        XCTAssertEqual(clientAttachments.deleteAttachmentReceivedArguments?.cipherId, "1")
+        XCTAssertEqual(clientAttachments.deleteAttachmentReceivedArguments?.attachmentId, "attachment-1")
+        XCTAssertTrue(errorReporter.errors.isEmpty)
+    }
+
+    /// `saveAttachment(cipherView:fileData:fileName:)` logs an error deleting the created attachment
+    /// and rethrows the original error if uploading the file fails.
+    func test_saveAttachment_sdkCipherOperations_uploadError_cleanupError() async throws {
+        configService.featureFlagsBool[.sdkCipherOperations] = true
+        clientAttachments.encryptBufferReturnValue = AttachmentEncryptResult(
+            attachment: .fixture(size: "9", fileName: "encrypted-name", key: "attachment-key"),
+            contents: Data(),
+        )
+        clientAttachments.createAttachmentReturnValue = CreatedAttachment(
+            attachmentId: "attachment-1",
+            uploadUrl: "https://example.com/upload",
+            fileUploadType: .azure,
+            cipher: .fixture(id: "1"),
+        )
+        let cleanupError = BitwardenSdk.BitwardenError.DeleteAttachment(.Api(message: "error"))
+        clientAttachments.deleteAttachmentThrowableError = cleanupError
+        fileAPIService.uploadCipherAttachmentThrowableError = BitwardenTestError.example
+
+        await assertAsyncThrows(error: BitwardenTestError.example) {
+            _ = try await subject.saveAttachment(cipherView: .fixture(id: "1"), fileData: Data(), fileName: "file.txt")
+        }
+
+        XCTAssertEqual(errorReporter.errors as? [BitwardenSdk.BitwardenError], [cleanupError])
+    }
+
+    /// `saveAttachment(cipherView:fileData:fileName:)` throws if the encrypted attachment is missing
+    /// data needed to create the attachment.
+    func test_saveAttachment_sdkCipherOperations_missingEncryptedData() async throws {
+        configService.featureFlagsBool[.sdkCipherOperations] = true
+        clientAttachments.encryptBufferReturnValue = AttachmentEncryptResult(
+            attachment: .fixture(size: nil, fileName: "encrypted-name", key: "attachment-key"),
+            contents: Data(),
+        )
+
+        await assertAsyncThrows(error: BitwardenError.dataError("Missing encrypted attachment data")) {
+            _ = try await subject.saveAttachment(cipherView: .fixture(id: "1"), fileData: Data(), fileName: "file.txt")
+        }
+        XCTAssertFalse(clientAttachments.createAttachmentCalled)
+    }
+
+    /// `saveAttachment(cipherView:fileData:fileName:)` throws a `ServerError` if the SDK fails to
+    /// create the attachment due to a server error response.
+    func test_saveAttachment_sdkCipherOperations_serverError() async throws {
+        configService.featureFlagsBool[.sdkCipherOperations] = true
+        clientAttachments.encryptBufferReturnValue = AttachmentEncryptResult(
+            attachment: .fixture(size: "9", fileName: "encrypted-name", key: "attachment-key"),
+            contents: Data(),
+        )
+        let message = #"error in response: status code 400 Bad Request: {"message":"Error!","object":"error"}"#
+        clientAttachments.createAttachmentThrowableError = BitwardenSdk.BitwardenError.CreateAttachment(
+            .Api(message: message),
+        )
+
+        let serverError = ServerError.error(errorResponse: .init(validationErrors: nil, message: "Error!"))
+        await assertAsyncThrows(error: serverError) {
+            _ = try await subject.saveAttachment(cipherView: .fixture(id: "1"), fileData: Data(), fileName: "file.txt")
+        }
+        XCTAssertFalse(fileAPIService.uploadCipherAttachmentCalled)
+    }
+
     /// `softDeleteCipher()` throws on id errors.
     func test_softDeleteCipher_idError_nil() async throws {
         stateService.accounts = [.fixtureAccountLogin()]
@@ -1739,6 +2915,31 @@ class VaultRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_b
         XCTAssertNotNil(cipherService.softDeleteCipher?.deletedDate)
         XCTAssertEqual(cipherService.softDeleteCipherId, "123")
         XCTAssertEqual(cipherEncryptionMediator.encryptAndUpdateCipherReceivedCipherView?.id, "123")
+    }
+
+    /// `softDeleteCipher()` soft deletes the cipher with the SDK when the SDK cipher operations
+    /// feature flag is enabled.
+    func test_softDeleteCipher_sdkCipherOperations() async throws {
+        configService.featureFlagsBool[.sdkCipherOperations] = true
+
+        try await subject.softDeleteCipher(.fixture(id: "123"))
+
+        XCTAssertEqual(clientCiphers.softDeleteReceivedCipherId, "123")
+        XCTAssertFalse(cipherEncryptionMediator.encryptAndUpdateCipherCalled)
+        XCTAssertNil(cipherService.softDeleteCipherId)
+    }
+
+    /// `softDeleteCipher()` throws a `ServerError` if the SDK fails to soft delete the cipher due
+    /// to a server error response.
+    func test_softDeleteCipher_sdkCipherOperations_serverError() async throws {
+        configService.featureFlagsBool[.sdkCipherOperations] = true
+        let message = #"error in response: status code 400 Bad Request: {"message":"Error!","object":"error"}"#
+        clientCiphers.softDeleteThrowableError = BitwardenSdk.BitwardenError.DeleteCipher(.Api(message: message))
+
+        let serverError = ServerError.error(errorResponse: .init(validationErrors: nil, message: "Error!"))
+        await assertAsyncThrows(error: serverError) {
+            try await subject.softDeleteCipher(.fixture(id: "123"))
+        }
     }
 
     /// `vaultListPublisher(filter:)` makes a strategy and builds the vault list sections.
@@ -1861,23 +3062,44 @@ class VaultRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_b
 
     // MARK: Private
 
+    /// Sets up the cipher service and SDK mocks so that `ciphers` are the active account's ciphers.
+    private func prepareExistingLoginCiphers(_ ciphers: [Cipher]) {
+        cipherService.fetchAllCiphersResult = .success(ciphers)
+        cipherService.fetchCipherByIdResult = { id in .success(ciphers.first { $0.id == id }) }
+        // `CipherListView(cipher:)` doesn't carry the login's username, so build the list views explicitly.
+        clientCiphers.decryptListWithFailuresClosure = { ciphers in
+            let successes = ciphers.map { cipher in
+                CipherListView.fixture(
+                    id: cipher.id,
+                    type: cipher.type == .login
+                        ? .login(.fixture(
+                            username: cipher.login?.username,
+                            uris: cipher.login?.uris?.map { LoginUriView(loginUri: $0) },
+                        ))
+                        : CipherListViewType(cipher: cipher),
+                    deletedDate: cipher.deletedDate,
+                )
+            }
+            return DecryptCipherListResult(successes: successes, failures: [])
+        }
+    }
+
     private func setupDefaultDecryptFido2AutofillCredentialsMocker(
         expectedCredentialId: Data,
         cipherIdToReturnEmptyFido2Credentials: String? = nil,
     ) {
-        clientService.mockPlatform.fido2Mock.decryptFido2AutofillCredentialsMocker
-            .withResult { cipherView in
-                guard let cipherId = cipherView.id,
-                      cipherId != cipherIdToReturnEmptyFido2Credentials else {
-                    return []
-                }
-                return [
-                    .fixture(
-                        credentialId: expectedCredentialId,
-                        cipherId: cipherId,
-                        rpId: "myApp.com",
-                    ),
-                ]
+        clientService.mockPlatform.mockFido2.getFido2AutofillCredentialsClosure = { cipherView in
+            guard let cipherId = cipherView.id,
+                  cipherId != cipherIdToReturnEmptyFido2Credentials else {
+                return []
             }
+            return [
+                .fixture(
+                    credentialId: expectedCredentialId,
+                    cipherId: cipherId,
+                    rpId: "myApp.com",
+                ),
+            ]
+        }
     }
 } // swiftlint:disable:this file_length

@@ -183,6 +183,67 @@ class AppCoordinatorTests: BitwardenTestCase { // swiftlint:disable:this type_bo
         XCTAssertFalse(module.vaultItemCoordinator.isStarted)
     }
 
+    /// `didCompleteAuth()` in the save-password-credential flow completes the save request with an
+    /// identical existing login and doesn't navigate to the add item screen.
+    @available(iOS 17.0, *)
+    @MainActor
+    func test_didCompleteAuth_appExtension_savePasswordCredential_existingLogin() async throws {
+        let credentialProviderDelegate = MockCredentialProviderExtensionDelegate()
+        credentialProviderDelegate.authCompletionRoute = .vault(.autofillList)
+        credentialProviderDelegate.completeIfLoginExistsResult = true
+        credentialProviderDelegate.extensionMode = .savePasswordCredential(
+            MockSavePasswordRequestProxy(),
+            userInteraction: true,
+        )
+        subject = AppCoordinator(
+            appContext: .appExtension,
+            appExtensionDelegate: credentialProviderDelegate,
+            module: module,
+            rootNavigator: rootNavigator,
+            services: services,
+        )
+
+        subject.didCompleteAuth(rehydratableTarget: nil)
+        try await waitForAsync { credentialProviderDelegate.completeIfLoginExistsCalled }
+        // Give the navigation task a chance to run if it was going to.
+        try await Task.sleep(nanoseconds: 100_000_000) // 0.1 seconds
+
+        XCTAssertFalse(module.vaultCoordinator.isStarted)
+        XCTAssertTrue(module.vaultCoordinator.routes.isEmpty)
+    }
+
+    /// `didCompleteAuth()` in the save-password-credential flow navigates to the add item screen
+    /// only after the existing login check finds no identical login.
+    @available(iOS 17.0, *)
+    @MainActor
+    func test_didCompleteAuth_appExtension_savePasswordCredential_noExistingLogin() async throws {
+        let credentialProviderDelegate = MockCredentialProviderExtensionDelegate()
+        credentialProviderDelegate.authCompletionRoute = .vault(.autofillList)
+        credentialProviderDelegate.completeIfLoginExistsResult = false
+        credentialProviderDelegate.extensionMode = .savePasswordCredential(
+            MockSavePasswordRequestProxy(),
+            userInteraction: true,
+        )
+        subject = AppCoordinator(
+            appContext: .appExtension,
+            appExtensionDelegate: credentialProviderDelegate,
+            module: module,
+            rootNavigator: rootNavigator,
+            services: services,
+        )
+
+        subject.didCompleteAuth(rehydratableTarget: nil)
+
+        // The add item screen isn't shown until the existing login check has finished.
+        XCTAssertTrue(module.vaultCoordinator.routes.isEmpty)
+
+        try await waitForAsync { [weak self] in
+            guard let self else { return false }
+            return module.vaultCoordinator.routes == [.autofillList]
+        }
+        XCTAssertTrue(credentialProviderDelegate.completeIfLoginExistsCalled)
+    }
+
     /// `didCompleteAuth()` starts the tab coordinator and navigates to the vault list and the auth completion route.
     @MainActor
     func test_didCompleteAuth_authCompletionRoute() async {
@@ -486,6 +547,76 @@ class AppCoordinatorTests: BitwardenTestCase { // swiftlint:disable:this type_bo
             module.extensionSetupCoordinator.routes,
             [.extensionActivation(type: .autofillExtension), .extensionActivation(type: .autofillExtension)],
         )
+    }
+
+    /// `navigate(to:)` with `.generatePasswordCredential` starts a generator coordinator and
+    /// navigates to the generator scoped to password type.
+    @MainActor
+    @available(iOS 26.2, *)
+    func test_navigateTo_generatePasswordCredential() throws {
+        guard #available(iOS 26.2, iOSApplicationExtension 26.2, *) else {
+            throw XCTSkip("Test requires iOS 26.2")
+        }
+        let extensionDelegate = MockCredentialProviderExtensionDelegate()
+        subject = AppCoordinator(
+            appContext: .mainApp,
+            appExtensionDelegate: extensionDelegate,
+            module: module,
+            rootNavigator: rootNavigator,
+            services: ServiceContainer.withMocks(),
+        )
+
+        subject.navigate(to: .generatePasswordCredential)
+
+        XCTAssertTrue(module.generatorCoordinator.isStarted)
+        XCTAssertEqual(
+            module.generatorCoordinator.routes,
+            [.generator(staticType: .password, savePasswordHistory: false)],
+        )
+    }
+
+    /// `navigate(to:)` with `.generatePasswordCredential` forwards `passwordFieldPasswordRules`
+    /// from the extension request to the generator route.
+    @MainActor
+    @available(iOS 26.2, *)
+    func test_navigateTo_generatePasswordCredential_withPasswordRules() throws {
+        guard #available(iOS 26.2, iOSApplicationExtension 26.2, *) else {
+            throw XCTSkip("Test requires iOS 26.2")
+        }
+        let request = MockGeneratePasswordRequestProxy()
+        request.passwordFieldPasswordRules = "minlength: 20;"
+        let extensionDelegate = MockCredentialProviderExtensionDelegate()
+        extensionDelegate.extensionMode = .generatePasswordCredential(request, userInteraction: true)
+        subject = AppCoordinator(
+            appContext: .mainApp,
+            appExtensionDelegate: extensionDelegate,
+            module: module,
+            rootNavigator: rootNavigator,
+            services: ServiceContainer.withMocks(),
+        )
+
+        subject.navigate(to: .generatePasswordCredential)
+
+        XCTAssertTrue(module.generatorCoordinator.isStarted)
+        XCTAssertEqual(
+            module.generatorCoordinator.routes,
+            [.generator(staticType: .password, passwordRules: "minlength: 20;", savePasswordHistory: false)],
+        )
+    }
+
+    /// `navigate(to:)` with `.generatePasswordCredential` does nothing when the extension delegate
+    /// is not a `CredentialProviderExtensionDelegate`.
+    @MainActor
+    @available(iOS 26.2, *)
+    func test_navigateTo_generatePasswordCredential_withoutExtensionDelegate() throws {
+        guard #available(iOS 26.2, iOSApplicationExtension 26.2, *) else {
+            throw XCTSkip("Test requires iOS 26.2")
+        }
+        // subject is already initialised with a plain MockAppExtensionDelegate, not a
+        // CredentialProviderExtensionDelegate, so showGeneratePasswordCredential() should exit early.
+        subject.navigate(to: .generatePasswordCredential)
+
+        XCTAssertFalse(module.generatorCoordinator.isStarted)
     }
 
     /// `navigate(to:)` with `.loginRequest(_)` shows the login request view.

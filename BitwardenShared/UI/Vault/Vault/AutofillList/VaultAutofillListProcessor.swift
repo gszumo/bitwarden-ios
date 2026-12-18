@@ -24,6 +24,8 @@ class VaultAutofillListProcessor: StateProcessor<// swiftlint:disable:this type_
         & HasEventService
         & HasFido2CredentialStore
         & HasFido2UserInterfaceHelper
+        & HasFillAssistRepository
+        & HasFlightRecorder
         & HasPasteboardService
         & HasPolicyService
         & HasSearchProcessorMediatorFactory
@@ -65,13 +67,13 @@ class VaultAutofillListProcessor: StateProcessor<// swiftlint:disable:this type_
 
     /// Gets the mode in which this autofill list should run.
     private var autofillListMode: AutofillListMode {
-        autofillAppExtensionDelegate?.autofillListMode ?? .passwords
+        credentialProviderExtensionDelegate?.autofillListMode ?? .passwords
     }
 
     /// A delegate that is used to handle actions and retrieve information from within an Autofill extension
     /// on Fido2 flows.
-    private var autofillAppExtensionDelegate: AutofillAppExtensionDelegate? {
-        appExtensionDelegate as? AutofillAppExtensionDelegate
+    private var credentialProviderExtensionDelegate: CredentialProviderExtensionDelegate? {
+        appExtensionDelegate as? CredentialProviderExtensionDelegate
     }
 
     var vaultRepository: VaultRepository {
@@ -110,6 +112,7 @@ class VaultAutofillListProcessor: StateProcessor<// swiftlint:disable:this type_
         case .all:
             self.state.isAutofillingTextToInsertList = true
             self.state.emptyViewMessage = Localizations.noItemsToList
+            self.state.releasesFocusOnItemTap = TextToInsertKeyboardSession.releasesFocusOnItemTap
             textAutofillHelper = services.textAutofillHelperFactory.create(delegate: self)
         case .totp:
             self.state.isAutofillingTotpList = true
@@ -136,36 +139,13 @@ class VaultAutofillListProcessor: StateProcessor<// swiftlint:disable:this type_
                 await updateExcludedCredentialSection(from: cipherIdFound)
             }
         case let .vaultItemTapped(vaultItem):
-            switch vaultItem.itemType {
-            case let .cipher(cipher, fido2CredentialAutofillView):
-                if cipher.isDecryptionFailure, let cipherId = cipher.id {
-                    coordinator.showAlert(.cipherDecryptionFailure(cipherIds: [cipherId]) { stringToCopy in
-                        self.services.pasteboardService.copy(stringToCopy)
-                    })
-                } else if #available(iOSApplicationExtension 17.0, *),
-                          let autofillAppExtensionDelegate,
-                          fido2CredentialAutofillView != nil || autofillAppExtensionDelegate.isCreatingFido2Credential {
-                    await onCipherForFido2CredentialPicked(cipher: cipher)
-                } else if autofillListMode == .all {
-                    await handleCipherForTextAutofill(cipher: cipher)
-                } else {
-                    await autofillHelper.handleCipherForAutofill(cipherListView: cipher) { [weak self] toastText in
-                        self?.state.toast = Toast(title: toastText)
-                    }
-                }
-            case let .group(group, _):
-                coordinator.navigate(to: .autofillListForGroup(group))
-            case let .totp(_, totpModel):
-                if #available(iOSApplicationExtension 18.0, *) {
-                    autofillAppExtensionDelegate?.completeOTPRequest(code: totpModel.totpCode.code)
-                }
-                return
-            }
+            await vaultItemTapped(vaultItem)
         case .initFido2:
             if #available(iOSApplicationExtension 17.0, *) {
                 await initFido2State()
             }
         case .loadData:
+            await loadFeatureFlags()
             await refreshProfileState()
             await fetchInitialSyncIfNecessary()
         case let .profileSwitcher(profileEffect):
@@ -188,8 +168,8 @@ class VaultAutofillListProcessor: StateProcessor<// swiftlint:disable:this type_
 
             guard #available(iOSApplicationExtension 17.0, *),
                   !fromFAB,
-                  let autofillAppExtensionDelegate,
-                  autofillAppExtensionDelegate.isCreatingFido2Credential else {
+                  let credentialProviderExtensionDelegate,
+                  credentialProviderExtensionDelegate.isCreatingFido2Credential else {
                 navigateToAddNewLogin()
                 return
             }
@@ -198,10 +178,12 @@ class VaultAutofillListProcessor: StateProcessor<// swiftlint:disable:this type_
                 await saveFido2CredentialAsNewLogin()
             }
         case .cancelTapped:
-            appExtensionDelegate?.didCancel()
+            cancelExtensionFlow()
         case let .profileSwitcher(action):
             handle(action)
         case let .searchStateChanged(isSearching: isSearching):
+            // Any focus change resets the request to clear focus, so a later item tap clears it again.
+            state.shouldClearFocus = false
             guard isSearching else {
                 searchProcessorMediator.stopSearching()
                 return
@@ -209,9 +191,16 @@ class VaultAutofillListProcessor: StateProcessor<// swiftlint:disable:this type_
             searchProcessorMediator.startSearching(mode: autofillListMode) { [weak self] data in
                 self?.searchResultsReceived(data: data)
             }
-            state.searchText = ""
-            state.ciphersForSearch = []
-            state.showNoResults = false
+            if state.isAutofillingTextToInsertList, !state.searchText.isEmpty {
+                // In text-to-insert mode, the search field can lose focus while keeping its query
+                // (e.g. pressing return, or when an item is tapped on iOS 27+). Keep the visible
+                // query when search is focused again and refresh its results.
+                updateSearchFilter(for: state.searchText)
+            } else {
+                state.searchText = ""
+                state.ciphersForSearch = []
+                state.showNoResults = false
+            }
             state.profileSwitcherState.isVisible = false
             dismissProfileSwitcher()
         case let .searchTextChanged(newValue):
@@ -223,10 +212,22 @@ class VaultAutofillListProcessor: StateProcessor<// swiftlint:disable:this type_
 
     // MARK: Private Methods
 
+    /// Ends the extension flow, disclosing a matched excluded credential to the relying party if
+    /// one was found or performing a plain cancel otherwise.
+    private func cancelExtensionFlow() {
+        if #available(iOSApplicationExtension 18.0, *),
+           state.excludedCredentialIdFound != nil,
+           let credentialProviderExtensionDelegate {
+            credentialProviderExtensionDelegate.setMatchedExcludedCredentialFound()
+        } else {
+            appExtensionDelegate?.didCancel()
+        }
+    }
+
     /// Creates a `NewCipherOptions` based on the context flow.
     func createNewCipherOptions() -> NewCipherOptions {
-        if let autofillAppExtensionDelegate,
-           autofillAppExtensionDelegate.isCreatingFido2Credential,
+        if let credentialProviderExtensionDelegate,
+           credentialProviderExtensionDelegate.isCreatingFido2Credential,
            let fido2CredentialNewView = services.fido2UserInterfaceHelper.fido2CredentialNewView {
             return NewCipherOptions(
                 name: fido2CredentialNewView.rpName,
@@ -339,6 +340,11 @@ class VaultAutofillListProcessor: StateProcessor<// swiftlint:disable:this type_
         )
     }
 
+    /// Loads the feature flags required for this processor.
+    private func loadFeatureFlags() async {
+        state.isVfo1FoundationFeatureFlagEnabled = await services.configService.getFeatureFlag(.vfo1Foundation)
+    }
+
     /// Navigates to the add item screen to create a new login.
     private func navigateToAddNewLogin() {
         coordinator.navigate(to: .addItem(
@@ -400,6 +406,15 @@ class VaultAutofillListProcessor: StateProcessor<// swiftlint:disable:this type_
     /// Searches the list of ciphers for those matching the search term.
     ///
     private func searchVault(for searchText: String) async {
+        updateSearchFilter(for: searchText)
+    }
+
+    /// Updates the search filter for the search term, or clears the search results if the term is
+    /// empty.
+    ///
+    /// - Parameter searchText: The search term.
+    ///
+    private func updateSearchFilter(for searchText: String) {
         guard !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             state.ciphersForSearch = []
             state.showNoResults = false
@@ -412,7 +427,7 @@ class VaultAutofillListProcessor: StateProcessor<// swiftlint:disable:this type_
                 filterType: .allVaults,
                 group: groupFilter,
                 mode: autofillListMode,
-                rpID: autofillAppExtensionDelegate?.rpID,
+                rpID: credentialProviderExtensionDelegate?.rpID,
                 searchText: searchText,
             ),
         )
@@ -423,9 +438,9 @@ class VaultAutofillListProcessor: StateProcessor<// swiftlint:disable:this type_
     private func streamAutofillItems() async {
         do {
             var uri = appExtensionDelegate?.uri
-            if let autofillAppExtensionDelegate,
-               autofillAppExtensionDelegate.isCreatingFido2Credential,
-               let rpID = autofillAppExtensionDelegate.rpID {
+            if let credentialProviderExtensionDelegate,
+               credentialProviderExtensionDelegate.isCreatingFido2Credential,
+               let rpID = credentialProviderExtensionDelegate.rpID {
                 uri = "https://\(rpID)"
             }
 
@@ -435,7 +450,7 @@ class VaultAutofillListProcessor: StateProcessor<// swiftlint:disable:this type_
                     .availableCredentialsForAuthenticationPublisher(),
                 mode: autofillListMode,
                 group: state.group,
-                rpID: autofillAppExtensionDelegate?.rpID,
+                rpID: credentialProviderExtensionDelegate?.rpID,
                 uri: uri,
             ) {
                 guard state.excludedCredentialIdFound == nil else {
@@ -492,8 +507,46 @@ class VaultAutofillListProcessor: StateProcessor<// swiftlint:disable:this type_
                     message: Localizations.aPasskeyAlreadyExistsForThisApplicationButAnErrorOccurredWhileLoadingIt,
                 ),
             ) { [weak self] in
-                guard let self else { return }
-                autofillAppExtensionDelegate?.didCancel()
+                self?.cancelExtensionFlow()
+            }
+        }
+    }
+
+    /// Handles the user tapping a vault item in the list.
+    ///
+    /// - Parameter vaultItem: The `VaultListItem` that was tapped.
+    private func vaultItemTapped(_ vaultItem: VaultListItem) async {
+        switch vaultItem.itemType {
+        case let .cipher(cipher, fido2CredentialAutofillView):
+            if cipher.isDecryptionFailure, let cipherId = cipher.id {
+                coordinator.showAlert(.cipherDecryptionFailure(cipherIds: [cipherId]) { stringToCopy in
+                    self.services.pasteboardService.copy(stringToCopy)
+                })
+            } else if #available(iOSApplicationExtension 17.0, *),
+                      let credentialProviderExtensionDelegate,
+                      fido2CredentialAutofillView != nil
+                      || credentialProviderExtensionDelegate.isCreatingFido2Credential {
+                await onCipherForFido2CredentialPicked(cipher: cipher)
+            } else if autofillListMode == .all {
+                // On iOS 27+, if an extension text field (the keyboard anchor or the search field) is
+                // focused when the text-to-insert request completes, Safari shows the inserted text as
+                // blank until the field is refocused. Release all focus so no field is focused by the
+                // time the user picks which value to insert (PM-40959).
+                if state.releasesFocusOnItemTap {
+                    credentialProviderExtensionDelegate?.releaseKeyboardAnchor()
+                    state.shouldClearFocus = true
+                }
+                await handleCipherForTextAutofill(cipher: cipher)
+            } else {
+                await autofillHelper.handleCipherForAutofill(cipherListView: cipher) { [weak self] toastText in
+                    self?.state.toast = Toast(title: toastText)
+                }
+            }
+        case let .group(group, _):
+            coordinator.navigate(to: .autofillListForGroup(group))
+        case let .totp(_, totpModel):
+            if #available(iOSApplicationExtension 18.0, *) {
+                credentialProviderExtensionDelegate?.completeOTPRequest(code: totpModel.totpCode.code)
             }
         }
     }
@@ -560,7 +613,7 @@ extension VaultAutofillListProcessor: Fido2UserInterfaceHelperDelegate {
     // MARK: Properties
 
     var isAutofillingFromList: Bool {
-        autofillAppExtensionDelegate?.isAutofillingFido2CredentialFromList == true
+        credentialProviderExtensionDelegate?.isAutofillingFido2CredentialFromList == true
     }
 
     // MARK: Methods
@@ -586,11 +639,11 @@ extension VaultAutofillListProcessor {
 
     /// Initializes Fido2 state and flows if needed.
     private func initFido2State() async {
-        guard let autofillAppExtensionDelegate else {
+        guard let credentialProviderExtensionDelegate else {
             return
         }
 
-        switch autofillAppExtensionDelegate.extensionMode {
+        switch credentialProviderExtensionDelegate.extensionMode {
         case let .registerFido2Credential(request):
             if let request = request as? ASPasskeyCredentialRequest,
                let credentialIdentity = request.credentialIdentity as? ASPasskeyCredentialIdentity {
@@ -604,7 +657,7 @@ extension VaultAutofillListProcessor {
                 }
 
                 await handleFido2CredentialCreation(
-                    autofillAppExtensionDelegate: autofillAppExtensionDelegate,
+                    credentialProviderExtensionDelegate: credentialProviderExtensionDelegate,
                     request: request,
                     credentialIdentity: credentialIdentity,
                 )
@@ -613,7 +666,7 @@ extension VaultAutofillListProcessor {
             state.isAutofillingFido2List = true
 
             await handleFido2CredentialAutofill(
-                autofillAppExtensionDelegate: autofillAppExtensionDelegate,
+                credentialProviderExtensionDelegate: credentialProviderExtensionDelegate,
                 serviceIdentifiers: serviceIdentifiers,
                 fido2RequestParameters: fido2RequestParameters,
             )
@@ -624,11 +677,11 @@ extension VaultAutofillListProcessor {
 
     /// Handles Fido2 credential creation flow starting a request and completing the registration.
     /// - Parameters:
-    ///   - autofillAppExtensionDelegate: The app extension delegate from the Autofill extension.
+    ///   - credentialProviderExtensionDelegate: The app extension delegate from the Autofill extension.
     ///   - request: The passkey credential request to create the Fido2 credential.
     ///   - credentialIdentity: The passkey credential identity from the request to create the Fido2 credential.
     func handleFido2CredentialAutofill(
-        autofillAppExtensionDelegate: AutofillAppExtensionDelegate,
+        credentialProviderExtensionDelegate: CredentialProviderExtensionDelegate,
         serviceIdentifiers: [ASCredentialServiceIdentifier],
         fido2RequestParameters: PasskeyCredentialRequestParameters,
     ) async {
@@ -638,7 +691,7 @@ extension VaultAutofillListProcessor {
                 fido2UserInterfaceHelperDelegate: self,
             )
 
-            autofillAppExtensionDelegate.completeAssertionRequest(assertionCredential: assertionCredential)
+            credentialProviderExtensionDelegate.completeAssertionRequest(assertionCredential: assertionCredential)
         } catch {
             services.errorReporter.log(error: error)
             await coordinator.showErrorAlert(error: error)
@@ -647,11 +700,11 @@ extension VaultAutofillListProcessor {
 
     /// Handles Fido2 credential creation flow starting a request and completing the registration.
     /// - Parameters:
-    ///   - autofillAppExtensionDelegate: The app extension delegate from the Autofill extension.
+    ///   - credentialProviderExtensionDelegate: The app extension delegate from the Autofill extension.
     ///   - request: The passkey credential request to create the Fido2 credential.
     ///   - credentialIdentity: The passkey credential identity from the request to create the Fido2 credential.
     func handleFido2CredentialCreation(
-        autofillAppExtensionDelegate: AutofillAppExtensionDelegate,
+        credentialProviderExtensionDelegate: CredentialProviderExtensionDelegate,
         request: ASPasskeyCredentialRequest,
         credentialIdentity: ASPasskeyCredentialIdentity,
     ) async {
@@ -686,7 +739,7 @@ extension VaultAutofillListProcessor {
                 )
                 .makeCredential(request: request)
 
-            autofillAppExtensionDelegate.completeRegistrationRequest(
+            credentialProviderExtensionDelegate.completeRegistrationRequest(
                 asPasskeyRegistrationCredential: ASPasskeyRegistrationCredential(
                     relyingParty: credentialIdentity.relyingPartyIdentifier,
                     clientDataHash: request.clientDataHash,
@@ -707,11 +760,11 @@ extension VaultAutofillListProcessor {
     /// Picks a cipher to use for the Fido2 process
     /// - Parameter cipher: Cipher to use.
     func onCipherForFido2CredentialPicked(cipher: CipherListView) async {
-        guard let autofillAppExtensionDelegate else {
+        guard let credentialProviderExtensionDelegate else {
             return
         }
 
-        if autofillAppExtensionDelegate.isCreatingFido2Credential {
+        if credentialProviderExtensionDelegate.isCreatingFido2Credential {
             guard state.excludedCredentialIdFound == nil else {
                 guard let cipherId = state.loadingState.data?.first?.items.first?.id else {
                     coordinator.showAlert(.defaultAlert(title: Localizations.anErrorHasOccurred))
@@ -740,7 +793,7 @@ extension VaultAutofillListProcessor {
             }
 
             await checkUserAndDoPickedCredentialForCreation(for: cipher, fido2CreationOptions: fido2CreationOptions)
-        } else if autofillAppExtensionDelegate.isAutofillingFido2CredentialFromList {
+        } else if credentialProviderExtensionDelegate.isAutofillingFido2CredentialFromList {
             do {
                 guard let cipherId = cipher.id,
                       let cipherView = try await services.vaultRepository.fetchCipher(withId: cipherId) else {
@@ -856,6 +909,6 @@ extension VaultAutofillListProcessor: CipherItemOperationDelegate {
 extension VaultAutofillListProcessor: TextAutofillHelperDelegate {
     @available(iOSApplicationExtension 18.0, *)
     func completeTextRequest(text: String) {
-        autofillAppExtensionDelegate?.completeTextRequest(text: text)
+        credentialProviderExtensionDelegate?.completeTextRequest(text: text)
     }
 } // swiftlint:disable:this file_length

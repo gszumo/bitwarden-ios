@@ -48,11 +48,21 @@ protocol AuthRepository: AnyObject {
     ///
     func clearPins() async throws
 
-    /// Convert new user to key connector.
+    /// Converts a new user to Key Connector and unlocks the vault using the keys obtained during
+    /// conversion.
+    ///
+    /// - Parameters:
+    ///   - keyConnectorURL: The URL to the Key Connector API.
+    ///   - orgIdentifier: The text identifier for the organization.
     ///
     func convertNewUserToKeyConnector(keyConnectorURL: URL, orgIdentifier: String) async throws
 
-    /// Create new account for a JIT sso user .
+    /// Create new account for a JIT SSO user and unlocks the vault.
+    ///
+    /// - Parameters:
+    ///   - orgIdentifier: The text identifier for the organization.
+    ///   - rememberDevice: Whether to trust this device, storing a device key that can be used
+    ///     to unlock the vault on future logins without additional verification.
     ///
     func createNewSsoUser(orgIdentifier: String, rememberDevice: Bool) async throws
 
@@ -197,6 +207,10 @@ protocol AuthRepository: AnyObject {
     ///
     func sessionTimeoutValue(userId: String?) async throws -> SessionTimeoutValue
 
+    /// Records the current timestamp as the active account's last-active time.
+    ///
+    func setLastActiveAccountTime() async throws
+
     /// Sets the encrypted pin and the pin protected user key.
     ///
     /// - Parameters:
@@ -242,9 +256,8 @@ protocol AuthRepository: AnyObject {
     /// - Parameters:
     ///   - privateKey: The private key from the login with device response.
     ///   - key: The returned key from the approved auth request.
-    ///   - masterPasswordHash: The master password hash from the approved auth request.
     ///
-    func unlockVaultFromLoginWithDevice(privateKey: String, key: String, masterPasswordHash: String?) async throws
+    func unlockVaultFromLoginWithDevice(privateKey: String, key: String) async throws
 
     /// Attempts to unlock the user's vault with biometrics.
     ///
@@ -257,10 +270,13 @@ protocol AuthRepository: AnyObject {
     /// Attempts to unlock the user's vault with the user's Key Connector key.
     ///
     /// - Parameters:
-    ///   - keyConnectorUrl: The URL to the Key Connector API.
-    ///   - orgIdentifier: The text identifier for the organization.
+    ///   - keyConnectorKeyWrappedUserKey: The user key encrypted (wrapped) by the Key Connector key.
+    ///   - keyConnectorURL: The URL to the Key Connector API.
     ///
-    func unlockVaultWithKeyConnectorKey(keyConnectorURL: URL, orgIdentifier: String) async throws
+    func unlockVaultWithKeyConnectorKey(
+        keyConnectorKeyWrappedUserKey: String,
+        keyConnectorURL: URL,
+    ) async throws
 
     /// Attempts to unlock the user's vault with the stored neverlock key.
     ///
@@ -432,6 +448,9 @@ class DefaultAuthRepository {
     /// Helper to know about the app context.
     private let appContextHelper: AppContextHelper
 
+    /// The service used by the application to manage the app's ID.
+    private let appIDService: AppIDService
+
     /// The service used that handles some of the auth logic.
     private let authService: AuthService
 
@@ -453,8 +472,14 @@ class DefaultAuthRepository {
     /// The service used by the application to manage the environment settings.
     private let environmentService: EnvironmentService
 
+    /// The service used by the application to manage environment URL state.
+    private let environmentStateService: EnvironmentStateService
+
     /// The service used by the application to report non-fatal errors.
     private let errorReporter: ErrorReporter
+
+    /// The repository used to manage cached Fill Assist targeting rules.
+    private let fillAssistRepository: FillAssistRepository
 
     /// The service used by the application for recording temporary debug logs.
     private let flightRecorder: FlightRecorder
@@ -480,8 +505,14 @@ class DefaultAuthRepository {
     /// The service used by the application to manage account state.
     private let stateService: StateService
 
+    /// The service used by the application to handle syncing vault data with the API.
+    private let syncService: SyncService
+
     /// The service used by the application to manage trust device information.
     private let trustDeviceService: TrustDeviceService
+
+    /// The service used to keep biometric and never-lock unlock keys in sync after unlock.
+    private let unlockKeyMaintenanceService: UnlockKeyMaintenanceService
 
     /// The service used by the application to manage user session state.
     private let userSessionStateService: UserSessionStateService
@@ -496,6 +527,7 @@ class DefaultAuthRepository {
     /// - Parameters:
     ///   - accountAPIService: The services used by the application to make account related API requests.
     ///   - appContextHelper: The helper to know about the app context.
+    ///   - appIDService: The service used by the application to manage the app's ID.
     ///   - authService: The service used that handles some of the auth logic.
     ///   - biometricsRepository: The service to use system Biometrics for vault unlock.
     ///   - changeKdfService: The service used to change the user's KDF settings.
@@ -503,7 +535,9 @@ class DefaultAuthRepository {
     ///   - clientService: The service that handles common client functionality such as encryption and decryption.
     ///   - configService: The service to get server-specified configuration.
     ///   - environmentService: The service used by the application to manage the environment settings.
+    ///   - environmentStateService: The service used by the application to manage environment URL state.
     ///   - errorReporter: The service used by the application to report non-fatal errors.
+    ///   - fillAssistRepository: The repository used to manage cached Fill Assist targeting rules.
     ///   - flightRecorder: The service used by the application for recording temporary debug logs.
     ///   - keychainService: The keychain service used by the application.
     ///   - keyConnectorService: The service used by the application to manage Key Connector.
@@ -513,13 +547,17 @@ class DefaultAuthRepository {
     ///     user-related API requests.
     ///   - policyService: The service used by the application to manage the policy.
     ///   - stateService: The service used by the application to manage account state.
+    ///   - syncService: The service used by the application to handle syncing vault data with the API.
     ///   - trustDeviceService: The service used by the application to manage trust device information.
+    ///   - unlockKeyMaintenanceService: The service used to keep biometric and never-lock unlock keys in
+    ///     sync after unlock.
     ///   - userSessionStateService: The service used by the application to manage user session state.
     ///   - vaultTimeoutService: The service used by the application to manage vault access.
     ///
     init(
         accountAPIService: AccountAPIService,
         appContextHelper: AppContextHelper,
+        appIDService: AppIDService,
         authService: AuthService,
         biometricsRepository: BiometricsRepository,
         changeKdfService: ChangeKdfService,
@@ -527,7 +565,9 @@ class DefaultAuthRepository {
         clientService: ClientService,
         configService: ConfigService,
         environmentService: EnvironmentService,
+        environmentStateService: EnvironmentStateService,
         errorReporter: ErrorReporter,
+        fillAssistRepository: FillAssistRepository,
         flightRecorder: FlightRecorder,
         keychainService: KeychainRepository,
         keyConnectorService: KeyConnectorService,
@@ -536,12 +576,15 @@ class DefaultAuthRepository {
         organizationUserAPIService: OrganizationUserAPIService,
         policyService: PolicyService,
         stateService: StateService,
+        syncService: SyncService,
         trustDeviceService: TrustDeviceService,
+        unlockKeyMaintenanceService: UnlockKeyMaintenanceService,
         userSessionStateService: UserSessionStateService,
         vaultTimeoutService: VaultTimeoutService,
     ) {
         self.accountAPIService = accountAPIService
         self.appContextHelper = appContextHelper
+        self.appIDService = appIDService
         self.authService = authService
         self.biometricsRepository = biometricsRepository
         self.changeKdfService = changeKdfService
@@ -549,7 +592,9 @@ class DefaultAuthRepository {
         self.clientService = clientService
         self.configService = configService
         self.environmentService = environmentService
+        self.environmentStateService = environmentStateService
         self.errorReporter = errorReporter
+        self.fillAssistRepository = fillAssistRepository
         self.flightRecorder = flightRecorder
         self.keychainService = keychainService
         self.keyConnectorService = keyConnectorService
@@ -558,7 +603,9 @@ class DefaultAuthRepository {
         self.organizationUserAPIService = organizationUserAPIService
         self.policyService = policyService
         self.stateService = stateService
+        self.syncService = syncService
         self.trustDeviceService = trustDeviceService
+        self.unlockKeyMaintenanceService = unlockKeyMaintenanceService
         self.userSessionStateService = userSessionStateService
         self.vaultTimeoutService = vaultTimeoutService
     }
@@ -632,10 +679,14 @@ extension DefaultAuthRepository: AuthRepository {
     }
 
     func convertNewUserToKeyConnector(keyConnectorURL: URL, orgIdentifier: String) async throws {
-        try await keyConnectorService.convertNewUserToKeyConnector(
+        let conversionResult = try await keyConnectorService.convertNewUserToKeyConnector(
             keyConnectorUrl: keyConnectorURL,
             orgIdentifier: orgIdentifier,
         )
+        try await unlockVault(method: .keyConnector(
+            masterKey: conversionResult.masterKey,
+            userKey: conversionResult.encryptedUserKey,
+        ))
     }
 
     func createNewSsoUser(orgIdentifier: String, rememberDevice: Bool) async throws {
@@ -643,43 +694,63 @@ extension DefaultAuthRepository: AuthRepository {
         let enrollStatus = try await organizationAPIService.getOrganizationAutoEnrollStatus(identifier: orgIdentifier)
         let organizationKeys = try await organizationAPIService.getOrganizationKeys(organizationId: enrollStatus.id)
 
-        let registrationKeys = try await clientService.auth().makeRegisterTdeKeys(
-            email: account.profile.email,
-            orgPublicKey: organizationKeys.publicKey,
-            rememberDevice: rememberDevice,
-        )
+        guard await configService.getFeatureFlag(.accountEncryptionV2TDE) else {
+            let registrationKeys = try await clientService.auth().makeRegisterTdeKeys(
+                email: account.profile.email,
+                orgPublicKey: organizationKeys.publicKey,
+                rememberDevice: rememberDevice,
+            )
 
-        let setAccountKeysResponse = try await accountAPIService.setAccountKeys(
-            requestModel: KeysRequestModel(
-                encryptedPrivateKey: registrationKeys.privateKey,
-                publicKey: registrationKeys.publicKey,
-            ),
-        )
+            let setAccountKeysResponse = try await accountAPIService.setAccountKeys(
+                requestModel: KeysRequestModel(
+                    encryptedPrivateKey: registrationKeys.privateKey,
+                    publicKey: registrationKeys.publicKey,
+                ),
+            )
 
-        try await stateService.setAccountEncryptionKeys(
-            AccountEncryptionKeys(
-                accountKeys: setAccountKeysResponse.accountKeys,
-                encryptedPrivateKey: registrationKeys.privateKey,
-                encryptedUserKey: nil,
-            ),
-        )
+            try await stateService.setAccountCryptographicState(
+                .create(
+                    accountKeys: setAccountKeysResponse.accountKeys,
+                    privateKey: registrationKeys.privateKey,
+                ),
+            )
 
-        try await organizationUserAPIService.organizationUserResetPasswordEnrollment(
-            organizationId: enrollStatus.id,
-            requestModel: OrganizationUserResetPasswordEnrollmentRequestModel(
-                masterPasswordHash: nil, resetPasswordKey: registrationKeys.adminReset,
-            ),
-            userId: account.profile.userId,
-        )
+            try await organizationUserAPIService.organizationUserResetPasswordEnrollment(
+                organizationId: enrollStatus.id,
+                requestModel: OrganizationUserResetPasswordEnrollmentRequestModel(
+                    masterPasswordHash: nil, resetPasswordKey: registrationKeys.adminReset,
+                ),
+                userId: account.profile.userId,
+            )
 
-        if rememberDevice,
-           let trustDeviceResponse = registrationKeys.deviceKey {
-            try await trustDeviceService.trustDeviceWithExistingKeys(keys: trustDeviceResponse)
+            if rememberDevice,
+               let trustDeviceResponse = registrationKeys.deviceKey {
+                try await trustDeviceService.trustDeviceWithExistingKeys(keys: trustDeviceResponse)
+            }
+            return
         }
+
+        let appId = await appIDService.getOrCreateAppID()
+        let request = TdeRegistrationRequest(
+            orgId: enrollStatus.id,
+            orgPublicKey: organizationKeys.publicKey,
+            userId: account.profile.userId,
+            deviceIdentifier: appId,
+            trustDevice: rememberDevice,
+        )
+        let response = try await clientService.auth().registration().postKeysForTdeRegistration(request: request)
+
+        try await stateService.setAccountCryptographicState(response.accountCryptographicState)
+
+        if rememberDevice {
+            try await keychainService.setDeviceKey(response.deviceKey, userId: account.profile.userId)
+        }
+
+        try await unlockVault(method: .decryptedKey(decryptedUserKey: response.userKey))
     }
 
     func clearPins() async throws {
-        try await stateService.clearPins()
+        try await clearPins(userId: nil)
     }
 
     func deleteAccount(otp: String?, passwordText: String?) async throws {
@@ -714,7 +785,7 @@ extension DefaultAuthRepository: AuthRepository {
                 errorReporter.log(error: error)
             }
 
-            if let baseURL = try? await stateService.getEnvironmentURLs(userId: userId)?.base,
+            if let baseURL = try? await environmentStateService.getEnvironmentURLs(userId: userId)?.base,
                baseURL == environmentService.baseURL {
                 return userId
             }
@@ -728,7 +799,7 @@ extension DefaultAuthRepository: AuthRepository {
 
     func getFingerprintPhrase() async throws -> String {
         let userId = try await stateService.getActiveAccountId()
-        return try await clientService.platform().userFingerprint(material: userId)
+        return try await clientService.platform().userFingerprint(fingerprintMaterial: userId)
     }
 
     func getProfilesState(
@@ -813,14 +884,16 @@ extension DefaultAuthRepository: AuthRepository {
 
         // Clear all user data.
         try await stateService.setSyncToAuthenticator(false, userId: userId)
-        try await biometricsRepository.setBiometricUnlockKey(authKey: nil, userId: userId)
         try await keychainService.deleteItems(for: userId)
         try await clientCertificateService.removeCertificate(userId: userId)
-        await vaultTimeoutService.remove(userId: userId)
+        try await fillAssistRepository.clearRules(userId: userId)
 
-        if await policyService.policyAppliesToUser(.removeUnlockWithPin) {
-            try await clearPins()
+        if await policyService.policyAppliesToUser(.removeUnlockWithPin, userId: userId) {
+            try await clearPins(userId: userId)
         }
+
+        // Remove the user's SDK client after anything that may use it, so it isn't recreated.
+        await vaultTimeoutService.remove(userId: userId)
 
         // Log the account out last.
         try await stateService.logoutAccount(userId: userId, userInitiated: userInitiated)
@@ -867,19 +940,42 @@ extension DefaultAuthRepository: AuthRepository {
         let requestUserKey: String
         let requestKeys: KeysRequestModel?
         let requestPasswordHash: String
-        let accountPrivateKeys: PrivateKeysResponseModel?
-        let encryptedPrivateKey: String
+        let cryptographicState: WrappedAccountCryptographicState
 
         // TDE user
         if account.profile.userDecryptionOptions?.trustedDeviceOption != nil {
             let passwordResult = try await clientService.crypto().makeUpdatePassword(newPassword: password)
-            let accountKeys = try await stateService.getAccountEncryptionKeys()
             requestPasswordHash = passwordResult.passwordHash
             requestUserKey = passwordResult.newKey
             requestKeys = nil
-            accountPrivateKeys = accountKeys.accountKeys
-            encryptedPrivateKey = accountKeys.encryptedPrivateKey
+            cryptographicState = try await stateService.getAccountCryptographicState()
+        } else if await configService.getFeatureFlag(.accountEncryptionV2JITPassword) {
+            // V2 JIT password path: SDK handles all server-side API calls internally.
+            let organizationKeys = try await organizationAPIService.getOrganizationKeys(
+                organizationId: organizationId,
+            )
+            let request = JitMasterPasswordRegistrationRequest(
+                orgId: organizationId,
+                orgPublicKey: organizationKeys.publicKey,
+                organizationSsoIdentifier: organizationIdentifier,
+                userId: account.profile.userId,
+                salt: email,
+                masterPassword: password,
+                masterPasswordHint: masterPasswordHint.nilIfEmpty,
+                resetPasswordEnroll: resetPasswordAutoEnroll,
+            )
+            let response = try await clientService.auth().registration().postKeysForJitPasswordRegistration(
+                request: request,
+            )
+            try await stateService.setAccountCryptographicState(response.accountCryptographicState)
+            try await stateService.setAccountMasterPasswordUnlock(
+                MasterPasswordUnlockResponseModel(unlockData: response.masterPasswordUnlock),
+            )
+            try await stateService.setUserHasMasterPassword(true)
+            try await unlockVault(method: .decryptedKey(decryptedUserKey: response.userKey))
+            return
         } else {
+            // V1 JIT password path
             let keys = try await clientService.auth().makeRegisterKeys(
                 email: email,
                 password: password,
@@ -896,25 +992,34 @@ extension DefaultAuthRepository: AuthRepository {
                 encryptedPrivateKey: keys.keys.private,
                 publicKey: keys.keys.public,
             )
-            accountPrivateKeys = nil
-            encryptedPrivateKey = keys.keys.private
+            cryptographicState = .v1(privateKey: keys.keys.private)
         }
 
         let requestModel = SetPasswordRequestModel(
-            kdfConfig: kdf,
-            key: requestUserKey,
             keys: requestKeys,
-            masterPasswordHash: requestPasswordHash,
+            masterPasswordAuthentication: MasterPasswordAuthenticationDataRequestModel(
+                kdf: kdf,
+                masterPasswordAuthenticationHash: requestPasswordHash,
+                salt: email,
+            ),
             masterPasswordHint: masterPasswordHint,
+            masterPasswordUnlock: MasterPasswordUnlockDataRequestModel(
+                kdf: kdf,
+                masterKeyWrappedUserKey: requestUserKey,
+                salt: email,
+            ),
             orgIdentifier: organizationIdentifier,
         )
 
         try await accountAPIService.setPassword(requestModel)
-        try await stateService.setAccountEncryptionKeys(AccountEncryptionKeys(
-            accountKeys: accountPrivateKeys,
-            encryptedPrivateKey: encryptedPrivateKey,
-            encryptedUserKey: requestUserKey,
-        ))
+        try await stateService.setAccountMasterPasswordUnlock(
+            MasterPasswordUnlockResponseModel(
+                kdf: kdf,
+                masterKeyEncryptedUserKey: requestUserKey,
+                salt: email,
+            ),
+        )
+        try await stateService.setAccountCryptographicState(cryptographicState)
         try await stateService.setUserHasMasterPassword(true)
 
         // The vault needs to be unlocked before attempting to enroll the user in admin password reset.
@@ -941,11 +1046,22 @@ extension DefaultAuthRepository: AuthRepository {
     }
 
     func setPins(_ pin: String, requirePasswordAfterRestart: Bool) async throws {
-        let enrollPinResponse = try await clientService.crypto().enrollPin(pin: pin)
-        try await stateService.setPinKeys(
-            enrollPinResponse: enrollPinResponse,
-            requirePasswordAfterRestart: requirePasswordAfterRestart,
-        )
+        guard await configService.getFeatureFlag(.sdkManagedPinUnlock) else {
+            let enrollPinResponse = try await clientService.crypto().enrollPin(pin: pin)
+            try await stateService.setPinKeys(
+                enrollPinResponse: enrollPinResponse,
+                requirePasswordAfterRestart: requirePasswordAfterRestart,
+            )
+            return
+        }
+
+        let lockType: PinLockType = requirePasswordAfterRestart ? .afterFirstUnlock : .beforeFirstUnlock
+        try await clientService.userCryptoManagement().pinSettings().setPin(pin: pin, lockType: lockType)
+    }
+
+    func setLastActiveAccountTime() async throws {
+        let userId = try await stateService.getActiveAccountId()
+        try await vaultTimeoutService.setLastActiveTime(userId: userId)
     }
 
     func setVaultTimeout(value newValue: SessionTimeoutValue, userId: String?) async throws {
@@ -972,19 +1088,11 @@ extension DefaultAuthRepository: AuthRepository {
         )
     }
 
-    func unlockVaultFromLoginWithDevice(privateKey: String, key: String, masterPasswordHash: String?) async throws {
-        let method =
-            if masterPasswordHash != nil,
-            let encUserKey = try await stateService.getAccountEncryptionKeys().encryptedUserKey {
-                AuthRequestMethod.masterKey(protectedMasterKey: key, authRequestKey: encUserKey)
-            } else {
-                AuthRequestMethod.userKey(protectedUserKey: key)
-            }
-
+    func unlockVaultFromLoginWithDevice(privateKey: String, key: String) async throws {
         try await unlockVault(
             method: .authRequest(
                 requestPrivateKey: privateKey,
-                method: method,
+                protectedUserKey: key,
             ),
         )
 
@@ -993,8 +1101,16 @@ extension DefaultAuthRepository: AuthRepository {
     }
 
     func unlockVaultWithBiometrics() async throws {
-        let decryptedUserKey = try await biometricsRepository.getUserAuthKey()
+        let context = LAContext()
+        let decryptedUserKey = try await biometricsRepository.getUserAuthKey(context: context)
         try await unlockVault(method: .decryptedKey(decryptedUserKey: decryptedUserKey))
+
+        // Reuse the key and context already used to unlock, so refreshing a stale biometric key
+        // (e.g. after a no-logout key rotation) costs no additional Face/Touch ID prompt.
+        await unlockKeyMaintenanceService.refreshBiometricUnlockKeyIfStale(
+            storedKey: decryptedUserKey,
+            context: context,
+        )
     }
 
     func unlockVaultWithDeviceKey() async throws {
@@ -1017,17 +1133,14 @@ extension DefaultAuthRepository: AuthRepository {
         ))
     }
 
-    func unlockVaultWithKeyConnectorKey(keyConnectorURL: URL, orgIdentifier: String) async throws {
-        let account = try await stateService.getActiveAccount()
-
-        let encryptionKeys = try await stateService.getAccountEncryptionKeys(userId: account.profile.userId)
-
-        guard let encryptedUserKey = encryptionKeys.encryptedUserKey else { throw StateServiceError.noEncUserKey }
-
-        let masterKey = try await keyConnectorService.getMasterKeyFromKeyConnector(
-            keyConnectorUrl: keyConnectorURL,
-        )
-        try await unlockVault(method: .keyConnector(masterKey: masterKey, userKey: encryptedUserKey))
+    func unlockVaultWithKeyConnectorKey(
+        keyConnectorKeyWrappedUserKey: String,
+        keyConnectorURL: URL,
+    ) async throws {
+        try await unlockVault(method: .keyConnectorUrl(
+            url: keyConnectorURL.absoluteString,
+            keyConnectorKeyWrappedUserKey: keyConnectorKeyWrappedUserKey,
+        ))
     }
 
     func unlockVaultWithNeverlockKey() async throws {
@@ -1038,7 +1151,15 @@ extension DefaultAuthRepository: AuthRepository {
     }
 
     func unlockVaultWithPassword(password: String) async throws {
-        let account = try await stateService.getActiveAccount()
+        var account = try await stateService.getActiveAccount()
+
+        if account.profile.userDecryptionOptions?.masterPasswordUnlock == nil {
+            // masterPasswordUnlock can be missing if the account data was stored before the server
+            // added it. Force a sync to refresh it.
+            // TODO: PM-37535 Investigate if this check is still needed.
+            try await syncService.fetchSync(forceSync: true)
+            account = try await stateService.getActiveAccount()
+        }
 
         guard let masterPasswordUnlock = account.profile.userDecryptionOptions?.masterPasswordUnlock else {
             throw AuthError.missingMasterPasswordUnlockData
@@ -1056,33 +1177,54 @@ extension DefaultAuthRepository: AuthRepository {
         )
         try await stateService.setMasterPasswordHash(hashedPassword)
         await updateKdfToMinimumsIfNeeded(password: password)
+
+        do {
+            try await authService.checkMasterPasswordPolicyAfterUnlock(
+                email: account.profile.email,
+                masterPassword: password,
+            )
+        } catch {
+            // Don't let a policy-check failure block an unlock that already succeeded.
+            errorReporter.log(error: error)
+        }
     }
 
     func unlockVaultWithPIN(pin: String) async throws {
         if let pinProtectedUserKeyEnvelope = try await stateService.pinProtectedUserKeyEnvelope() {
-            try await unlockVault(
-                method: .pinEnvelope(
-                    pin: pin,
-                    pinProtectedUserKeyEnvelope: pinProtectedUserKeyEnvelope,
-                ),
-            )
-        } else {
-            // This is needed to support unlocking with a legacy pin protected user key. Once the
-            // vault is unlocked, the user's pin protected user key is migrated to a pin protected
-            // user key envelope.
-            guard let pinProtectedUserKey = try await stateService.pinProtectedUserKey() else {
-                throw StateServiceError.noPinProtectedUserKey
+            if await configService.getFeatureFlag(.sdkManagedPinUnlock) {
+                try await unlockVault(method: .pinState(pin: pin))
+            } else {
+                try await unlockVault(
+                    method: .pinEnvelope(
+                        pin: pin,
+                        pinProtectedUserKeyEnvelope: pinProtectedUserKeyEnvelope,
+                    ),
+                )
             }
-            try await unlockVault(method: .pin(pin: pin, pinProtectedUserKey: pinProtectedUserKey))
+            return
         }
+
+        // This is needed to support unlocking with a legacy pin protected user key, regardless of
+        // the SDK-managed flag — the SDK state bridge only ever exposes the envelope slots, never
+        // this legacy key. Once the vault is unlocked, `configurePinUnlockIfNeeded` migrates it to
+        // a pin protected user key envelope, which brings the SDK-managed path in sync too since
+        // migration writes to the same shared storage slot the bridge reads.
+        guard let pinProtectedUserKey = try await stateService.pinProtectedUserKey() else {
+            throw StateServiceError.noPinProtectedUserKey
+        }
+        try await unlockVault(method: .pin(pin: pin, pinProtectedUserKey: pinProtectedUserKey))
     }
 
     func validatePassword(_ password: String) async throws -> Bool {
         if let passwordHash = try await stateService.getMasterPasswordHash() {
             return try await clientService.auth().validatePassword(password: password, passwordHash: passwordHash)
         } else {
-            let encryptionKeys = try await stateService.getAccountEncryptionKeys()
-            guard let encUserKey = encryptionKeys.encryptedUserKey else { throw StateServiceError.noEncUserKey }
+            let account = try await stateService.getActiveAccount()
+            guard let encUserKey = account.profile.userDecryptionOptions?
+                .masterPasswordUnlock?.masterKeyEncryptedUserKey
+            else {
+                throw AuthError.missingMasterPasswordUnlockData
+            }
             do {
                 let passwordHash = try await clientService.auth().validatePasswordUserKey(
                     password: password,
@@ -1098,11 +1240,18 @@ extension DefaultAuthRepository: AuthRepository {
     }
 
     func validatePin(pin: String) async throws -> Bool {
-        guard let pinProtectedUserKey = try? await stateService.pinProtectedUserKey() else {
-            return false
+        guard await configService.getFeatureFlag(.sdkManagedPinUnlock) else {
+            guard let pinProtectedUserKeyEnvelope = try await stateService.pinProtectedUserKeyEnvelope() else {
+                return false
+            }
+
+            return try await clientService.auth().validatePinProtectedUserKeyEnvelope(
+                pin: pin,
+                pinProtectedUserKeyEnvelope: pinProtectedUserKeyEnvelope,
+            )
         }
 
-        return try await clientService.auth().validatePin(pin: pin, pinProtectedUserKey: pinProtectedUserKey)
+        return try await clientService.userCryptoManagement().pinSettings().validatePin(pin: pin)
     }
 
     func verifyOtp(_ otp: String) async throws {
@@ -1110,6 +1259,20 @@ extension DefaultAuthRepository: AuthRepository {
     }
 
     // MARK: Private
+
+    /// Clears the pins stored on device and in memory for a user.
+    ///
+    /// - Parameter userId: The user ID of the user whose pins should be cleared. Defaults to the
+    ///     active user if `nil`.
+    ///
+    private func clearPins(userId: String?) async throws {
+        guard await configService.getFeatureFlag(.sdkManagedPinUnlock) else {
+            try await stateService.clearPins(userId: userId)
+            return
+        }
+
+        try await clientService.userCryptoManagement(for: userId).pinSettings().unsetPin()
+    }
 
     /// A helper function to convert state service `Account`s to `ProfileSwitcherItem`s.
     ///
@@ -1175,12 +1338,14 @@ extension DefaultAuthRepository: AuthRepository {
     ///   or was unlocked using the never lock key.
     private func unlockVault(method: InitUserCryptoMethod, hadUserInteraction: Bool = true) async throws {
         let account = try await stateService.getActiveAccount()
-        let encryptionKeys = try await stateService.getAccountEncryptionKeys()
+        let cryptographicState = try await stateService.getAccountCryptographicState()
+        let upgradeToken = await stateService.getV2UpgradeToken(userId: account.profile.userId)
 
         try await clientService.crypto().initializeUserCrypto(
             account: account,
-            encryptionKeys: encryptionKeys,
+            cryptographicState: cryptographicState,
             method: method,
+            upgradeToken: upgradeToken,
         )
 
         await flightRecorder.log("[Auth] Vault unlocked, method: \(method.methodType)")
@@ -1198,6 +1363,13 @@ extension DefaultAuthRepository: AuthRepository {
         } catch {
             errorReporter.log(error: error)
         }
+        await unlockKeyMaintenanceService.configureBiometricUnlockIfNeeded()
+        // The biometric key is only refreshed contextually, in `unlockVaultWithBiometrics`,
+        // reusing the key/context from that read so there's no extra Face/Touch ID prompt. Other
+        // unlock methods skip it here to avoid a surprise biometrics prompt; the biometric key
+        // catches up the next time the user actually unlocks with biometrics. The never-lock key
+        // isn't biometric-protected, so it's always safe to refresh here regardless of method.
+        await unlockKeyMaintenanceService.refreshNeverLockKeyIfStale()
     }
 
     /// Updates the user's KDF settings to the minimums.
@@ -1221,43 +1393,56 @@ extension DefaultAuthRepository: AuthRepository {
         reason: ForcePasswordResetReason,
     ) async throws {
         let account = try await stateService.getActiveAccount()
+        guard let masterPasswordUnlock = account.profile.userDecryptionOptions?.masterPasswordUnlock else {
+            throw AuthError.missingMasterPasswordUnlockData
+        }
         let updatePasswordResponse = try await clientService.crypto().makeUpdatePassword(newPassword: newPassword)
 
         let masterPasswordHash = try await clientService.auth().hashPassword(
-            email: account.profile.email,
+            email: masterPasswordUnlock.salt,
             password: currentPassword,
-            kdfParams: account.kdf.sdkKdf,
+            kdfParams: masterPasswordUnlock.kdf.sdkKdf,
             purpose: .serverAuthorization,
         )
 
-        let encryptionKeys = try await stateService.getAccountEncryptionKeys()
-        let newEncryptionKeys = AccountEncryptionKeys(
-            accountKeys: encryptionKeys.accountKeys,
-            encryptedPrivateKey: encryptionKeys.encryptedPrivateKey,
-            encryptedUserKey: updatePasswordResponse.newKey,
+        let authenticationData = MasterPasswordAuthenticationDataRequestModel(
+            kdf: masterPasswordUnlock.kdf,
+            masterPasswordAuthenticationHash: updatePasswordResponse.passwordHash,
+            salt: masterPasswordUnlock.salt,
+        )
+        let unlockData = MasterPasswordUnlockDataRequestModel(
+            kdf: masterPasswordUnlock.kdf,
+            masterKeyWrappedUserKey: updatePasswordResponse.newKey,
+            salt: masterPasswordUnlock.salt,
         )
 
         switch reason {
         case .adminForcePasswordReset:
             try await accountAPIService.updateTempPassword(
                 UpdateTempPasswordRequestModel(
-                    key: updatePasswordResponse.newKey,
+                    authenticationData: authenticationData,
                     masterPasswordHint: passwordHint,
-                    newMasterPasswordHash: updatePasswordResponse.passwordHash,
+                    unlockData: unlockData,
                 ),
             )
         case .weakMasterPasswordOnLogin:
             try await accountAPIService.updatePassword(
                 UpdatePasswordRequestModel(
-                    key: updatePasswordResponse.newKey,
+                    authenticationData: authenticationData,
                     masterPasswordHash: masterPasswordHash,
                     masterPasswordHint: passwordHint,
-                    newMasterPasswordHash: updatePasswordResponse.passwordHash,
+                    unlockData: unlockData,
                 ),
             )
         }
 
-        try await stateService.setAccountEncryptionKeys(newEncryptionKeys)
+        try await stateService.setAccountMasterPasswordUnlock(
+            MasterPasswordUnlockResponseModel(
+                kdf: masterPasswordUnlock.kdf,
+                masterKeyEncryptedUserKey: updatePasswordResponse.newKey,
+                salt: masterPasswordUnlock.salt,
+            ),
+        )
         try await stateService.setMasterPasswordHash(updatePasswordResponse.passwordHash)
         try await stateService.setForcePasswordResetReason(nil)
     }
@@ -1327,7 +1512,18 @@ extension DefaultAuthRepository: AuthRepository {
             // Note: We handle all errors broadly here because the SDK doesn't provide specific
             // error types to distinguish key rotation failures from other errors. Clearing the
             // PIN keys on any error is the safest approach to maintain data consistency.
-            try await stateService.clearPins()
+            if await configService.getFeatureFlag(.sdkManagedPinUnlock) {
+                // Unsetting the SDK-managed PIN is best-effort: any failure is logged rather than
+                // thrown, since throwing would abort the in-progress unlock after
+                // `initializeUserCrypto` already succeeded.
+                do {
+                    try await clientService.userCryptoManagement().pinSettings().unsetPin()
+                } catch {
+                    errorReporter.log(error: error)
+                }
+            } else {
+                try await stateService.clearPins()
+            }
             // Return `nil` instead of throwing to avoid erroring out of the unlock process.
             return nil
         }

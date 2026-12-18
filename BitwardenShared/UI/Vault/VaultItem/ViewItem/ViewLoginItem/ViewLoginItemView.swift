@@ -13,6 +13,9 @@ struct ViewLoginItemView: View {
 
     // MARK: Properties
 
+    /// Whether the user's reverse Premium trial is running.
+    var isPremiumTrialActive = false
+
     /// The `Store` for this view.
     @ObservedObject var store: Store<ViewLoginItemState, ViewItemAction, ViewItemEffect>
 
@@ -62,7 +65,10 @@ struct ViewLoginItemView: View {
                 .accessibilityIdentifier("LoginPasswordEntry")
         } accessoryContent: {
             if store.state.canViewPassword {
-                PasswordVisibilityButton(isPasswordVisible: store.state.isPasswordVisible) {
+                PasswordVisibilityButton(
+                    accessibilityIdentifier: "ShowLoginPasswordButton",
+                    isPasswordVisible: store.state.isPasswordVisible,
+                ) {
                     store.send(.passwordVisibilityPressed)
                 }
 
@@ -89,17 +95,38 @@ struct ViewLoginItemView: View {
         .accessibilityElement(children: .contain)
     }
 
-    /// Row signifying that premium subscription is required for TOTP.
+    /// Row signifying that Premium subscription is required for TOTP.
     ///
     @ViewBuilder private var premiumSubscriptionRequired: some View {
-        BitwardenField(
-            title: Localizations.authenticatorKey,
-            titleAccessibilityIdentifier: "ItemName",
-        ) {
-            Text(Localizations.premiumSubscriptionRequired)
-                .styleGuide(.footnote)
-                .foregroundColor(SharedAsset.Colors.textSecondary.swiftUIColor)
-                .accessibilityIdentifier("ItemValue")
+        BitwardenField {
+            HStack(spacing: 8) {
+                Text(Localizations.authenticatorKey)
+                    .styleGuide(
+                        .body,
+                        weight: .regular,
+                        includeLinePadding: false,
+                        includeLineSpacing: false,
+                    )
+                    .foregroundColor(SharedAsset.Colors.textSecondary.swiftUIColor)
+                    .accessibilityIdentifier("ItemName")
+
+                Button {
+                    openURL(ExternalLinksConstants.authenticatorHelp)
+                } label: {
+                    SharedAsset.Icons.questionCircle16.swiftUIImage
+                        .scaledFrame(width: 16, height: 16)
+                        .accessibilityLabel(Localizations.learnMore)
+                }
+                .buttonStyle(.fieldLabelIcon)
+                .accessibilityIdentifier("AuthenticatorHelpButton")
+            }
+        } footer: {
+            Button(Localizations.premiumSubscriptionRequired) {
+                store.send(.premiumSubscriptionRequiredTapped)
+            }
+            .buttonStyle(.bitwardenBorderless)
+            .padding(.vertical, 14)
+            .accessibilityIdentifier("PremiumSubscriptionRequiredButton")
         }
         .accessibilityElement(children: .contain)
     }
@@ -129,7 +156,7 @@ struct ViewLoginItemView: View {
 
     /// The passkey row.
     ///
-    private func passkeyRow(_ fido2Credential: Fido2Credential) -> some View {
+    private func passkeyRow(_ fido2Credential: Fido2CredentialView) -> some View {
         BitwardenTextValueField(
             title: Localizations.passkey,
             value: Localizations.createdX(fido2Credential.creationDate.dateTimeDisplay),
@@ -172,6 +199,12 @@ struct ViewLoginItemView: View {
                 }
                 .accessibilityLabel(Localizations.copy)
                 .accessibilityIdentifier("CopyTotpValueButton")
+            },
+            footerContent: {
+                if isPremiumTrialActive {
+                    PremiumTrialLabel()
+                        .padding(.vertical, 14)
+                }
             },
         )
         .accessibilityElement(children: .contain)

@@ -20,12 +20,15 @@ final class MockClientBuilder: ClientBuilder {
 }
 
 class MockClient: BitwardenSdkClient {
-    var authClient = MockAuthClient()
-    var cryptoClient = MockCryptoClient()
-    var exporterClient = MockExporterClient()
+    var authClient = MockAuthClientService()
+    var cryptoClient = MockCryptoClientProtocol()
+    var exporterClient = MockExporterClientProtocol()
     var generatorClient = MockGeneratorClientsProtocol()
-    var platformClient = MockPlatformClientService()
+    var kmStateBridgeClient = MockStateBridgeClientProtocol()
+    var platformClient = MockPlatformClientService.withMocks()
+    var policiesClient = MockPoliciesClientProtocol()
     var sendClient = MockSendClientProtocol()
+    var userCryptoManagementClient = MockUserCryptoManagementClientService.withMocks()
     var vaultClient = MockVaultClientService()
 
     func auth() -> any AuthClientService {
@@ -48,12 +51,24 @@ class MockClient: BitwardenSdkClient {
         generatorClient
     }
 
+    func kmStateBridge() -> any StateBridgeClientProtocol {
+        kmStateBridgeClient
+    }
+
     func platform() -> any PlatformClientService {
         platformClient
     }
 
+    func policies() -> any PoliciesClientProtocol {
+        policiesClient
+    }
+
     func sends() -> any SendClientProtocol {
         sendClient
+    }
+
+    func userCryptoManagement() -> any UserCryptoManagementClientService {
+        userCryptoManagementClient
     }
 
     func vault() -> any VaultClientService {

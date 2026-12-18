@@ -46,6 +46,18 @@ public class AppProcessor {
     /// The root coordinator of the app.
     var coordinator: AnyCoordinator<AppRoute, AppEvent>?
 
+    #if DEBUG
+    /// The home directory of the host Mac used to locate the debug environment file. Defaults to the
+    /// one the simulator exposes through `SIMULATOR_HOST_HOME`. Tests set it to `nil` to be isolated
+    /// from the developer's machine.
+    var debugHostHomeDirectory: URL? = ProcessInfo.processInfo.environment["SIMULATOR_HOST_HOME"]
+        .map { URL(fileURLWithPath: $0, isDirectory: true) }
+
+    /// The `UserDefaults` exposing the debug launch arguments. Defaults to `.standard`, which
+    /// surfaces `-key value` launch arguments.
+    var debugUserDefaults: UserDefaults = .standard
+    #endif
+
     /// A timer to send any accumulated events every five minutes.
     private(set) var sendEventTimer: Timer?
 
@@ -105,10 +117,6 @@ public class AppProcessor {
     /// - Parameter url: The deep link URL to handle.
     ///
     public func openUrl(_ url: URL) async {
-        if await handlePremiumCheckoutResult(url: url) {
-            return
-        }
-
         var route = await getBitwardenUrlRoute(url: url)
         if route == nil {
             route = await getOtpAuthUrlRoute(url: url)
@@ -152,7 +160,7 @@ public class AppProcessor {
 
         await services.migrationService.performMigrations()
         await prepareEnvironmentConfig()
-        await completeAutofillAccountSetupIfEnabled()
+        await updateAutofillStatus()
 
         if let initialRoute {
             coordinator.navigate(to: initialRoute)
@@ -214,6 +222,13 @@ public class AppProcessor {
     /// Prepares the current environment configuration by loading the URLs for the active account
     /// and getting the current server config.
     public func prepareEnvironmentConfig() async {
+        #if DEBUG
+        await applyDebugEnvironmentOverride(
+            userDefaults: debugUserDefaults,
+            hostHomeDirectory: debugHostHomeDirectory,
+        )
+        #endif
+
         await services.environmentService.loadURLsForActiveAccount()
         _ = await services.configService.getConfig()
     }
@@ -258,6 +273,94 @@ public class AppProcessor {
             autofillCredentialServiceDelegate: self,
             repromptPasswordValidated: repromptPasswordValidated,
         )
+    }
+
+    /// Generates a password for a credential provider generate-password request without showing UI.
+    ///
+    /// - Parameter request: The generate-password request containing developer-specified rules.
+    /// - Returns: The generated password string.
+    ///
+    @available(iOSApplicationExtension 26.2, *)
+    public func generatePasswordCredential(request: any GeneratePasswordRequestProxy) async throws -> String {
+        let rulesString = request.passwordFieldPasswordRules ?? request.passwordRulesFromQuirks
+
+        let (passwordOptions, _) = try await services.generatorRepository
+            .getEffectivePasswordGenerationOptions(rules: rulesString)
+
+        switch passwordOptions.type ?? .password {
+        case .passphrase:
+            return try await services.generatorRepository.generatePassphrase(
+                settings: passwordOptions.passphraseGeneratorRequest,
+            )
+        case .password:
+            return try await services.generatorRepository.generatePassword(
+                settings: passwordOptions.passwordGeneratorRequest,
+            )
+        }
+    }
+
+    /// Checks whether the vault already has a login with a URI that matches the request's URI
+    /// (see `VaultRepository.existingLogin(matchingUri:username:password:)`) and the same username and
+    /// password as a save-password request. If it does, the login's credential identities are added to
+    /// the identity store so the system doesn't prompt to save the same credential again.
+    ///
+    /// The vault must be unlocked before calling this.
+    ///
+    /// - Parameters:
+    ///   - username: The username of the credential being saved.
+    ///   - password: The password of the credential being saved.
+    ///   - uri: The URI of the credential being saved.
+    /// - Returns: `true` if an identical login already exists, `false` otherwise.
+    ///
+    @available(iOSApplicationExtension 26.2, *)
+    public func registerExistingPasswordCredential(username: String, password: String, uri: String) async -> Bool {
+        guard let existingLogin = await services.vaultRepository.existingLogin(
+            matchingUri: uri,
+            username: username,
+            password: password,
+        ) else {
+            return false
+        }
+
+        if let cipherId = existingLogin.id {
+            await services.autofillCredentialService.upsertCredentialsInStore(forCipherId: cipherId)
+        }
+        return true
+    }
+
+    /// Saves a password credential to the vault without showing UI.
+    ///
+    /// If the vault already has a login with a URI that matches `uri` (see
+    /// `VaultRepository.existingLogin(matchingUri:username:password:)`) and the same username and
+    /// password, no new login is added.
+    /// In both cases the login's credential identities are added to the identity store before
+    /// returning, so the system doesn't prompt to save the same credential again.
+    ///
+    /// - Parameters:
+    ///   - username: The username to save.
+    ///   - password: The password to save.
+    ///   - uri: The URI associated with the credential.
+    ///   - name: An optional display name; falls back to the URI's hostname.
+    ///
+    @available(iOSApplicationExtension 26.2, *)
+    public func savePasswordCredential(
+        username: String,
+        password: String,
+        uri: String,
+        name: String?,
+    ) async throws {
+        try await unlockVaultWithNeverlockKey()
+
+        guard await !registerExistingPasswordCredential(username: username, password: password, uri: uri) else {
+            return
+        }
+
+        let addedCipher = try await services.vaultRepository.addCipher(
+            CipherView(username: username, password: password, uri: uri, name: name),
+        )
+        if let cipherId = addedCipher.id {
+            await services.autofillCredentialService.upsertCredentialsInStore(forCipherId: cipherId)
+        }
     }
 
     /// Reprompts the user for their master password if the cipher for the user-requested credential
@@ -435,28 +538,6 @@ extension AppProcessor {
         }
     }
 
-    /// Handles the premium checkout result deep link.
-    ///
-    /// - Parameter url: The URL to check.
-    /// - Returns: `true` if the URL was a premium checkout result and was handled.
-    ///
-    private func handlePremiumCheckoutResult(url: URL) async -> Bool {
-        guard url.scheme?.isBitwardenAppScheme == true,
-              url.host == BitwardenDeepLinkConstants.premiumCheckoutResultHost else {
-            return false
-        }
-        let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
-        let result = components?.queryItems?.first(where: { item in
-            item.name == BitwardenDeepLinkConstants.PremiumCheckoutResultQuery.parameterName
-        })?.value
-        if result == BitwardenDeepLinkConstants.PremiumCheckoutResultQuery.successValue {
-            await services.billingService.premiumStatusChanged()
-        } else {
-            services.billingService.premiumCheckoutCanceled()
-        }
-        return true
-    }
-
     /// Attempt to create an `AppRoute` from an "bitwarden://" url.
     ///
     /// - Parameter url: The Bitwarden URL received by the app.
@@ -573,7 +654,7 @@ extension AppProcessor {
                     await self?.coordinator?.handleEvent(.didTimeout(userId: activeUserId))
                 }
                 await handleNeverTimeOutAccountBecameActive()
-                await completeAutofillAccountSetupIfEnabled()
+                await updateAutofillStatus()
                 #if DEBUG
                 debugWillEnterForeground?()
                 #endif
@@ -607,6 +688,20 @@ extension AppProcessor {
     private func stopEventTimer() {
         sendEventTimer?.fire()
         sendEventTimer?.invalidate()
+    }
+
+    /// Updates the app's knowledge of whether autofill is turned on. When the autofill off action
+    /// card is enabled, this refreshes the live autofill status that drives the action cards (a
+    /// no-op in app extensions). Otherwise, it completes the user's autofill account setup if
+    /// autofill is enabled. This should be called on app startup and when entering the foreground.
+    ///
+    private func updateAutofillStatus() async {
+        guard await services.configService.getFeatureFlag(.autofillOffActionCard) else {
+            await completeAutofillAccountSetupIfEnabled()
+            return
+        }
+        guard appExtensionDelegate?.isInAppExtension != true else { return }
+        await services.autofillPromptService.refreshAutofillStatus()
     }
 
     /// Sends organization events to the server. Also sets up that regular upload
@@ -687,6 +782,14 @@ extension AppProcessor: NotificationServiceDelegate {
 
 extension AppProcessor: SyncServiceDelegate {
     func onFetchSyncSucceeded(userId: String) async {
+        // Refresh the cached subscription status on every sync so it reflects the current state.
+        await services.billingService.refreshSubscriptionStatus(subscription: nil)
+
+        // An upgrade the checkout's own sync didn't report has to be completed by whichever
+        // later sync does, so this runs after every sync rather than just that one.
+        await services.billingService.completeUpgradeIfPending(userId: userId)
+        await services.billingService.detectOutOfBandUpgrade(userId: userId)
+
         do {
             let hasPerformedSyncAfterLogin = try await services.stateService.getHasPerformedSyncAfterLogin(
                 userId: userId,
@@ -698,7 +801,7 @@ extension AppProcessor: SyncServiceDelegate {
             try await services.stateService.setHasPerformedSyncAfterLogin(true, userId: userId)
 
             if await services.policyService.policyAppliesToUser(.removeUnlockWithPin) {
-                try await services.stateService.clearPins()
+                try await services.authRepository.clearPins()
             }
         } catch {
             services.errorReporter.log(error: error)
@@ -779,8 +882,8 @@ extension AppProcessor: Fido2UserInterfaceHelperDelegate {
     // MARK: Properties
 
     var isAutofillingFromList: Bool {
-        guard let autofillAppExtensionDelegate = appExtensionDelegate as? AutofillAppExtensionDelegate,
-              autofillAppExtensionDelegate.isAutofillingFido2CredentialFromList else {
+        guard let credentialProviderExtensionDelegate = appExtensionDelegate as? CredentialProviderExtensionDelegate,
+              credentialProviderExtensionDelegate.isAutofillingFido2CredentialFromList else {
             return false
         }
         return true
@@ -793,12 +896,13 @@ extension AppProcessor: Fido2UserInterfaceHelperDelegate {
     }
 
     func onNeedsUserInteraction() async throws {
-        guard let autofillAppExtensionDelegate = appExtensionDelegate as? AutofillAppExtensionDelegate else {
+        guard let credentialProviderExtensionDelegate = appExtensionDelegate
+            as? CredentialProviderExtensionDelegate else {
             return
         }
 
-        if !autofillAppExtensionDelegate.flowWithUserInteraction {
-            autofillAppExtensionDelegate.setUserInteractionRequired()
+        if !credentialProviderExtensionDelegate.flowWithUserInteraction {
+            credentialProviderExtensionDelegate.setUserInteractionRequired()
             throw Fido2Error.userInteractionRequired
         }
 
@@ -806,7 +910,7 @@ extension AppProcessor: Fido2UserInterfaceHelperDelegate {
         // action that needs user interaction or it might not show the prompt to the user.
         // E.g. without this there are certain devices that don't show the FaceID prompt
         // and the user only sees the screen dimming a bit and failing the flow.
-        for await didAppear in autofillAppExtensionDelegate.getDidAppearPublisher() {
+        for await didAppear in credentialProviderExtensionDelegate.getDidAppearPublisher() {
             guard didAppear else { continue }
             return
         }
@@ -847,5 +951,58 @@ extension AppProcessor: PendingAppIntentActionMediatorDelegate {
         }
     }
 }
+
+// MARK: - Debug Launch Arguments
+
+#if DEBUG
+extension AppProcessor {
+    /// Overrides the pre-auth environment URLs. Intended for UI automation and local development.
+    ///
+    /// The URLs are read from the JSON file at `~/.bitwarden/debug-environment.json` on the host
+    /// Mac (simulator only), decoded as `EnvironmentURLData`. If the file is missing or invalid,
+    /// it falls back to the `-BWPreAuthEnvironmentBaseURL <url>` launch argument, which sets only
+    /// the base URL.
+    ///
+    /// - Parameters:
+    ///   - userDefaults: The `UserDefaults` exposing the launch arguments.
+    ///   - hostHomeDirectory: The home directory of the host Mac, or `nil` if it isn't available.
+    ///
+    func applyDebugEnvironmentOverride(
+        userDefaults: UserDefaults,
+        hostHomeDirectory: URL?,
+    ) async {
+        if let urls = debugEnvironmentURLsFromFile(hostHomeDirectory: hostHomeDirectory) {
+            await services.environmentService.setPreAuthURLs(urls: urls)
+            return
+        }
+
+        guard let urlString = userDefaults.string(forKey: Constants.DebugLaunchArguments.preAuthEnvironmentBaseURL),
+              let url = URL(string: urlString),
+              url.scheme != nil else {
+            return
+        }
+        await services.environmentService.setPreAuthURLs(urls: EnvironmentURLData(base: url))
+    }
+
+    /// Reads the debug environment URLs from the JSON file in the host Mac's home directory.
+    ///
+    /// - Parameter hostHomeDirectory: The home directory of the host Mac.
+    /// - Returns: The decoded URLs, or `nil` if there's no home directory or the file is missing or invalid.
+    ///
+    private func debugEnvironmentURLsFromFile(hostHomeDirectory: URL?) -> EnvironmentURLData? {
+        guard let hostHomeDirectory else { return nil }
+        let fileURL = hostHomeDirectory.appendingPathComponent(
+            Constants.DebugLaunchArguments.preAuthEnvironmentFileRelativePath,
+        )
+        guard let data = try? Data(contentsOf: fileURL) else { return nil }
+        do {
+            return try JSONDecoder().decode(EnvironmentURLData.self, from: data)
+        } catch {
+            services.errorReporter.log(error: error)
+            return nil
+        }
+    }
+}
+#endif
 
 // swiftlint:disable:this file_length

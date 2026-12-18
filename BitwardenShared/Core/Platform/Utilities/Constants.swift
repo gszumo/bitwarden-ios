@@ -11,8 +11,29 @@ extension Constants {
     /// The app review prompt delay in nanoseconds.
     static let appReviewPromptDelay: UInt64 = 3_000_000_000
 
-    /// The minimum server version required to have cipher key encryption on.
-    static let cipherKeyEncryptionMinServerVersion = "2024.2.0"
+    /// The number of seconds the vault's autofill action card stays hidden after the user dismisses
+    /// it (24 hours).
+    static let autofillActionCardDismissDuration: TimeInterval = 24 * 60 * 60
+
+    /// The number of seconds to wait after autofill is turned on before repopulating the credential
+    /// identity store. Writing to the store immediately after the credential provider is enabled
+    /// fails with `ASCredentialIdentityStoreErrorDomain` code 0.
+    static let autofillCredentialStoreUpdateDelay: TimeInterval = 2
+
+    /// The aspect ratio of a payment card, per the ISO/IEC 7810 ID-1 (CR-80) format: 85.60 mm by
+    /// 53.98 mm.
+    static let cardAspectRatio = 85.6 / 53.98
+
+    /// How long, in seconds, the card scanner keeps scanning for an expiration date after finding a
+    /// card number without one.
+    static let cardScanExpiryGracePeriod: TimeInterval = 1
+
+    /// How much taller the card scanner's capture region is than an exactly proportioned card, to
+    /// allow for a card held at an angle or off center.
+    static let cardScanRegionHeightTolerance = 1.3
+
+    /// The proportion of the card scanner's width that text is recognized within.
+    static let cardScanRegionWidthProportion = 0.96
 
     /// The size of the slice to decrypt ciphers in batch using the SDK.
     static let decryptCiphersBatchSize: Int = 100
@@ -51,6 +72,9 @@ extension Constants {
     /// extension before the app should warn the user that the extension may hit its memory limit.
     static let maxArgon2IdMemoryBeforeExtensionCrashing = 64
 
+    /// The maximum number of entries stored in a cipher's password history.
+    static let maxCipherPasswordHistoryCount = 5
+
     /// The value representing 100 MB of data.
     static let maxFileSize = 104_857_600
 
@@ -72,7 +96,7 @@ extension Constants {
     /// The minimum length when setting a pin.
     static let minimumPinLength = 4
 
-    /// The minimum number of cipher items required to show the premium upgrade banner.
+    /// The minimum number of cipher items required to show the Premium upgrade banner.
     static let minimumPremiumUpgradeBannerCipherCount = 5
 
     /// The minimum number of minutes before allowing the vault to sync again.
@@ -87,10 +111,16 @@ extension Constants {
     /// The default number of KDF iterations to perform.
     static let pbkdf2Iterations = 600_000
 
-    /// The premium checkout status publisher debounce interval.
+    /// The Premium checkout status publisher debounce interval.
     static let premiumCheckoutStatusDebounceInterval: DispatchQueue.SchedulerTimeType.Stride = .milliseconds(300)
 
-    /// The minimum account age required to show the premium upgrade banner.
+    /// The number of days after a reverse Premium trial ends that the vault shows it has ended.
+    static let premiumTrialEndedNoticeDays = 7
+
+    /// The number of days left at or below which a reverse Premium trial is ending soon.
+    static let premiumTrialEndingSoonDaysLeft = 5
+
+    /// The minimum account age required to show the Premium upgrade banner.
     static let premiumUpgradeBannerAccountAge: TimeInterval = 7 * 24 * 60 * 60
 
     /// The path component appended to a vault URL to reach the SSO cookie redirect page.
@@ -158,4 +188,39 @@ extension Constants {
 
     /// An app extension key for the fill script JSON.
     static let appExtensionWebViewPageFillScript = "fillScript"
+}
+
+// MARK: - Fill-Assist Constants
+
+extension Constants {
+    /// Fill-Assist constants used by the app.
+    ///
+    enum FillAssist {
+        /// The expected major component of the forms schema version (e.g. `"1"` for `"1.0.0"`).
+        static let expectedSchemaMajor = "1"
+
+        /// The forms map major version key requested from the manifest (e.g. `"v1"`).
+        static let formsVersion = "v1"
+
+        /// The filename of the Fill-Assist manifest on the CDN.
+        static let manifestFilename = "manifest.json"
+
+        /// The minimum interval between fill-assist manifest checks (6 hours, matching the browser implementation).
+        static let updateInterval: TimeInterval = 6 * 60 * 60
+    }
+}
+
+// MARK: - Debug Launch Argument Constants
+
+extension Constants {
+    /// Launch arguments (passed as `-<name> <value>`) honored by debug builds, e.g. for UI automation.
+    ///
+    enum DebugLaunchArguments {
+        /// The path, relative to the host Mac's home directory, of the JSON file containing the
+        /// pre-auth environment URLs. Only resolvable when running in the simulator.
+        static let preAuthEnvironmentFileRelativePath = ".bitwarden/debug-environment.json"
+
+        /// The launch argument used to override the pre-auth environment base URL.
+        static let preAuthEnvironmentBaseURL = "BWPreAuthEnvironmentBaseURL"
+    }
 }

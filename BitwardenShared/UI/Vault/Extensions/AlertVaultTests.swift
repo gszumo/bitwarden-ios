@@ -6,13 +6,13 @@ import XCTest
 @testable import BitwardenShared
 
 class AlertVaultTests: BitwardenTestCase { // swiftlint:disable:this type_body_length
-    /// `archiveUnavailable(baseURL:handleOpenURL:)` returns an `Alert` notifying the user that
-    /// archiving is unavailable and requires premium.
+    /// `archiveUnavailable(isInAppUpgradeAvailable:action:)` returns an `Alert` notifying the user that
+    /// archiving is unavailable and requires Premium.
     func test_archiveUnavailable() async throws {
         var called = false
-        let subject = Alert.archiveUnavailable { called = true }
+        let subject = Alert.archiveUnavailable(isInAppUpgradeAvailable: false) { called = true }
 
-        XCTAssertEqual(subject.title, Localizations.archiveUnavailable)
+        XCTAssertEqual(subject.title, Localizations.premiumSubscriptionRequired)
         XCTAssertEqual(subject.message, Localizations.archivingItemsIsAPremiumFeatureDescriptionLong)
         XCTAssertEqual(subject.alertActions.count, 2)
         XCTAssertEqual(subject.alertActions[0].title, Localizations.upgradeToPremium)
@@ -27,50 +27,41 @@ class AlertVaultTests: BitwardenTestCase { // swiftlint:disable:this type_body_l
         XCTAssertTrue(called)
     }
 
-    /// `archiveUnavailable(baseURL:handleOpenURL:)` doesn't open URL when cancel is tapped.
+    /// `archiveUnavailable(isInAppUpgradeAvailable:action:)` doesn't call the action when cancel is tapped.
     func test_archiveUnavailable_cancel() async throws {
         var called = false
-        let subject = Alert.archiveUnavailable { called = true }
+        let subject = Alert.archiveUnavailable(isInAppUpgradeAvailable: false) { called = true }
 
         try await subject.tapCancel()
         XCTAssertFalse(called)
     }
 
-    /// `confirmArchiveItem(action:)` returns an `Alert` asking the user to confirm archiving a
-    /// vault item.
-    func test_confirmArchiveItem() async throws {
-        var actionCalled = false
-        let subject = Alert.confirmArchiveItem { actionCalled = true }
+    /// `archiveUnavailable(isInAppUpgradeAvailable:action:)` titles the upgrade action "Explore Premium"
+    /// and calls the action when the in-app upgrade is available.
+    func test_archiveUnavailable_inAppUpgradeAvailable() async throws {
+        var called = false
+        let subject = Alert.archiveUnavailable(isInAppUpgradeAvailable: true) { called = true }
 
-        XCTAssertEqual(subject.title, Localizations.archiveItem)
-        XCTAssertEqual(subject.message, Localizations.onceArchivedThisItemWillBeExcludedDescriptionLong)
         XCTAssertEqual(subject.alertActions.count, 2)
-        XCTAssertEqual(subject.alertActions[0].title, Localizations.archive)
+        XCTAssertEqual(subject.alertActions[0].title, Localizations.explorePremium)
         XCTAssertEqual(subject.alertActions[0].style, .default)
         XCTAssertEqual(subject.alertActions[1].title, Localizations.cancel)
-        XCTAssertEqual(subject.alertActions[1].style, .cancel)
 
-        try await subject.tapAction(title: Localizations.archive)
-        XCTAssertTrue(actionCalled)
+        let preferredAction = try XCTUnwrap(subject.preferredAction)
+        XCTAssertTrue(preferredAction === subject.alertActions[0])
+
+        try await subject.tapAction(title: Localizations.explorePremium)
+        XCTAssertTrue(called)
     }
 
-    /// `confirmArchiveItem(action:)` does not invoke the action when cancel is tapped.
-    func test_confirmArchiveItem_cancel() async throws {
-        var actionCalled = false
-        let subject = Alert.confirmArchiveItem { actionCalled = true }
-
-        try await subject.tapCancel()
-        XCTAssertFalse(actionCalled)
-    }
-
-    /// `specificPeopleUnavailable(action:)` returns an `Alert` notifying the user that the
-    /// "Specific People" Send feature requires premium.
-    func test_specificPeopleUnavailable() async throws {
+    /// `attachmentsUnavailable(isInAppUpgradeAvailable:action:)` returns an `Alert` notifying the user that
+    /// attachments are unavailable and require Premium.
+    func test_attachmentsUnavailable() async throws {
         var called = false
-        let subject = Alert.specificPeopleUnavailable { called = true }
+        let subject = Alert.attachmentsUnavailable(isInAppUpgradeAvailable: false) { called = true }
 
         XCTAssertEqual(subject.title, Localizations.premiumSubscriptionRequired)
-        XCTAssertEqual(subject.message, Localizations.sharingWithSpecificPeopleIsPremiumFeatureDescriptionLong)
+        XCTAssertEqual(subject.message, Localizations.addingAttachmentsIsAPremiumFeatureDescriptionLong)
         XCTAssertEqual(subject.alertActions.count, 2)
         XCTAssertEqual(subject.alertActions[0].title, Localizations.upgradeToPremium)
         XCTAssertEqual(subject.alertActions[0].style, .default)
@@ -84,13 +75,31 @@ class AlertVaultTests: BitwardenTestCase { // swiftlint:disable:this type_body_l
         XCTAssertTrue(called)
     }
 
-    /// `specificPeopleUnavailable(action:)` doesn't call action when cancel is tapped.
-    func test_specificPeopleUnavailable_cancel() async throws {
+    /// `attachmentsUnavailable(isInAppUpgradeAvailable:action:)` doesn't call the action when cancel is tapped.
+    func test_attachmentsUnavailable_cancel() async throws {
         var called = false
-        let subject = Alert.specificPeopleUnavailable { called = true }
+        let subject = Alert.attachmentsUnavailable(isInAppUpgradeAvailable: false) { called = true }
 
         try await subject.tapCancel()
         XCTAssertFalse(called)
+    }
+
+    /// `attachmentsUnavailable(isInAppUpgradeAvailable:action:)` titles the upgrade action "Explore Premium"
+    /// and calls the action when the in-app upgrade is available.
+    func test_attachmentsUnavailable_inAppUpgradeAvailable() async throws {
+        var called = false
+        let subject = Alert.attachmentsUnavailable(isInAppUpgradeAvailable: true) { called = true }
+
+        XCTAssertEqual(subject.alertActions.count, 2)
+        XCTAssertEqual(subject.alertActions[0].title, Localizations.explorePremium)
+        XCTAssertEqual(subject.alertActions[0].style, .default)
+        XCTAssertEqual(subject.alertActions[1].title, Localizations.cancel)
+
+        let preferredAction = try XCTUnwrap(subject.preferredAction)
+        XCTAssertTrue(preferredAction === subject.alertActions[0])
+
+        try await subject.tapAction(title: Localizations.explorePremium)
+        XCTAssertTrue(called)
     }
 
     /// `cipherDecryptionFailure()` returns an `Alert` to notify the user that an item in their
@@ -191,6 +200,33 @@ class AlertVaultTests: BitwardenTestCase { // swiftlint:disable:this type_body_l
         )
     }
 
+    /// `confirmArchiveItem(action:)` returns an `Alert` asking the user to confirm archiving a
+    /// vault item.
+    func test_confirmArchiveItem() async throws {
+        var actionCalled = false
+        let subject = Alert.confirmArchiveItem { actionCalled = true }
+
+        XCTAssertEqual(subject.title, Localizations.archiveItem)
+        XCTAssertEqual(subject.message, Localizations.onceArchivedThisItemWillBeExcludedDescriptionLong)
+        XCTAssertEqual(subject.alertActions.count, 2)
+        XCTAssertEqual(subject.alertActions[0].title, Localizations.archive)
+        XCTAssertEqual(subject.alertActions[0].style, .default)
+        XCTAssertEqual(subject.alertActions[1].title, Localizations.cancel)
+        XCTAssertEqual(subject.alertActions[1].style, .cancel)
+
+        try await subject.tapAction(title: Localizations.archive)
+        XCTAssertTrue(actionCalled)
+    }
+
+    /// `confirmArchiveItem(action:)` does not invoke the action when cancel is tapped.
+    func test_confirmArchiveItem_cancel() async throws {
+        var actionCalled = false
+        let subject = Alert.confirmArchiveItem { actionCalled = true }
+
+        try await subject.tapCancel()
+        XCTAssertFalse(actionCalled)
+    }
+
     /// `confirmCloneExcludesFido2Credential(action:)` constructs an alert to confirm whether to
     /// clone the item without the FIDO2 credential.
     func test_confirmCloneExcludesFido2Credential() async throws {
@@ -247,6 +283,54 @@ class AlertVaultTests: BitwardenTestCase { // swiftlint:disable:this type_body_l
         XCTAssertEqual(subject.alertActions[2].style, .default)
         XCTAssertEqual(subject.alertActions[3].title, Localizations.cancel)
         XCTAssertEqual(subject.alertActions[3].style, .cancel)
+    }
+
+    /// `fileSendPremiumRequired(isInAppUpgradeAvailable:action:)` returns an `Alert` notifying the user that a
+    /// Premium subscription is required to send files, with an "Upgrade to Premium" action.
+    func test_fileSendPremiumRequired() async throws {
+        var called = false
+        let subject = Alert.fileSendPremiumRequired(isInAppUpgradeAvailable: false) { called = true }
+
+        XCTAssertEqual(subject.title, Localizations.premiumSubscriptionRequired)
+        XCTAssertEqual(subject.message, Localizations.sendFilePremiumRequired)
+        XCTAssertEqual(subject.alertActions.count, 2)
+        XCTAssertEqual(subject.alertActions[0].title, Localizations.upgradeToPremium)
+        XCTAssertEqual(subject.alertActions[0].style, .default)
+        XCTAssertEqual(subject.alertActions[1].title, Localizations.cancel)
+        XCTAssertEqual(subject.alertActions[1].style, .cancel)
+
+        let preferredAction = try XCTUnwrap(subject.preferredAction)
+        XCTAssertTrue(preferredAction === subject.alertActions[0])
+
+        try await subject.tapAction(title: Localizations.upgradeToPremium)
+        XCTAssertTrue(called)
+    }
+
+    /// `fileSendPremiumRequired(isInAppUpgradeAvailable:action:)` doesn't call action when cancel is tapped.
+    func test_fileSendPremiumRequired_cancel() async throws {
+        var called = false
+        let subject = Alert.fileSendPremiumRequired(isInAppUpgradeAvailable: false) { called = true }
+
+        try await subject.tapCancel()
+        XCTAssertFalse(called)
+    }
+
+    /// `fileSendPremiumRequired(isInAppUpgradeAvailable:action:)` titles the upgrade action "Explore Premium"
+    /// and calls the action when the in-app upgrade is available.
+    func test_fileSendPremiumRequired_inAppUpgradeAvailable() async throws {
+        var called = false
+        let subject = Alert.fileSendPremiumRequired(isInAppUpgradeAvailable: true) { called = true }
+
+        XCTAssertEqual(subject.alertActions.count, 2)
+        XCTAssertEqual(subject.alertActions[0].title, Localizations.explorePremium)
+        XCTAssertEqual(subject.alertActions[0].style, .default)
+        XCTAssertEqual(subject.alertActions[1].title, Localizations.cancel)
+
+        let preferredAction = try XCTUnwrap(subject.preferredAction)
+        XCTAssertTrue(preferredAction === subject.alertActions[0])
+
+        try await subject.tapAction(title: Localizations.explorePremium)
+        XCTAssertTrue(called)
     }
 
     /// `importLoginsComputerAvailable(action:)` constructs an `Alert` that confirms that the user
@@ -320,12 +404,9 @@ class AlertVaultTests: BitwardenTestCase { // swiftlint:disable:this type_body_l
         let cipher = CipherView.loginFixture(id: "123", name: "Test Login")
         let alert = Alert.moreOptions(
             context: MoreOptionsAlertContext(
-                canArchive: true,
-                canCopyTotp: false,
-                canUnarchive: false,
+                actionKinds: [.view, .edit, .archive],
                 cipherView: cipher,
                 id: cipher.id!,
-                showEdit: true,
             ),
             action: action,
         )
@@ -338,6 +419,127 @@ class AlertVaultTests: BitwardenTestCase { // swiftlint:disable:this type_body_l
         XCTAssertEqual(capturedAction, .archive(cipherView: cipher))
     }
 
+    /// `moreOptions(context:action:)` for a bank account includes copy actions for the
+    /// account number and routing number.
+    @MainActor
+    func test_moreOptions_bankAccount() async throws { // swiftlint:disable:this function_body_length
+        var capturedAction: MoreOptionsAction?
+        let action: (MoreOptionsAction) -> Void = { action in
+            capturedAction = action
+        }
+        let cipher = CipherView.fixture(
+            bankAccount: .fixture(accountNumber: "1234567890", routingNumber: "021000021"),
+            edit: false,
+            id: "123",
+            name: "Test Cipher",
+            type: .bankAccount,
+        )
+        let alert = Alert.moreOptions(
+            context: MoreOptionsAlertContext(
+                actionKinds: [.view, .edit, .copyAccountNumber, .copyRoutingNumber],
+                cipherView: cipher,
+                id: cipher.id!,
+            ),
+            action: action,
+        )
+        XCTAssertEqual(alert.title, cipher.name)
+        XCTAssertEqual(alert.preferredStyle, .actionSheet)
+        XCTAssertEqual(alert.alertActions.count, 5)
+
+        try await alert.tapAction(byIndex: 0, withTitle: Localizations.view)
+        XCTAssertEqual(capturedAction, .view(id: "123"))
+        capturedAction = nil
+
+        try await alert.tapAction(byIndex: 1, withTitle: Localizations.edit)
+        XCTAssertEqual(capturedAction, .edit(cipherView: cipher))
+        capturedAction = nil
+
+        try await alert.tapAction(byIndex: 2, withTitle: Localizations.copyAccountNumber)
+        XCTAssertEqual(
+            capturedAction,
+            .copy(
+                toast: Localizations.accountNumber,
+                value: "1234567890",
+                requiresMasterPasswordReprompt: true,
+                logEvent: nil,
+                cipherId: nil,
+            ),
+        )
+        capturedAction = nil
+
+        try await alert.tapAction(byIndex: 3, withTitle: Localizations.copyRoutingNumber)
+        XCTAssertEqual(
+            capturedAction,
+            .copy(
+                toast: Localizations.routingNumber,
+                value: "021000021",
+                requiresMasterPasswordReprompt: true,
+                logEvent: nil,
+                cipherId: nil,
+            ),
+        )
+        capturedAction = nil
+
+        try await alert.tapAction(byIndex: 4, withTitle: Localizations.cancel)
+        XCTAssertNil(capturedAction)
+    }
+
+    /// `moreOptions(context:action:)` returns
+    /// the appropriate options for `.driversLicense` type
+    @MainActor
+    func test_moreOptions_driversLicense() async throws {
+        var capturedAction: MoreOptionsAction?
+        let action: (MoreOptionsAction) -> Void = { action in
+            capturedAction = action
+        }
+        let cipher = CipherView.fixture(
+            driversLicense: .fixture(),
+            edit: false,
+            id: "123",
+            name: "Test Cipher",
+            type: .driversLicense,
+            viewPassword: true,
+        )
+        let alert = Alert.moreOptions(
+            context: MoreOptionsAlertContext(
+                actionKinds: [.view, .edit, .copyLicenseNumber],
+                cipherView: cipher,
+                id: cipher.id!,
+            ),
+            action: action,
+        )
+        XCTAssertEqual(alert.title, cipher.name)
+        XCTAssertEqual(alert.preferredStyle, .actionSheet)
+        XCTAssertEqual(alert.alertActions.count, 4)
+
+        try await alert.tapAction(byIndex: 0, withTitle: Localizations.view)
+        XCTAssertEqual(capturedAction, .view(id: "123"))
+        capturedAction = nil
+
+        try await alert.tapAction(byIndex: 1, withTitle: Localizations.edit)
+        XCTAssertEqual(
+            capturedAction,
+            .edit(cipherView: cipher),
+        )
+        capturedAction = nil
+
+        try await alert.tapAction(byIndex: 2, withTitle: Localizations.copyLicenseNumber)
+        XCTAssertEqual(
+            capturedAction,
+            .copy(
+                toast: Localizations.licenseNumber,
+                value: "D1234567",
+                requiresMasterPasswordReprompt: true,
+                logEvent: nil,
+                cipherId: "123",
+            ),
+        )
+        capturedAction = nil
+
+        try await alert.tapAction(byIndex: 3, withTitle: Localizations.cancel)
+        XCTAssertNil(capturedAction)
+    }
+
     /// `moreOptions(context:action:)` does not
     /// include archive option when `canArchive` is `false`.
     @MainActor
@@ -345,12 +547,9 @@ class AlertVaultTests: BitwardenTestCase { // swiftlint:disable:this type_body_l
         let cipher = CipherView.loginFixture(id: "123", name: "Test Login")
         let alert = Alert.moreOptions(
             context: MoreOptionsAlertContext(
-                canArchive: false,
-                canCopyTotp: false,
-                canUnarchive: false,
+                actionKinds: [.view, .edit],
                 cipherView: cipher,
                 id: cipher.id!,
-                showEdit: true,
             ),
             action: { _ in },
         )
@@ -365,12 +564,9 @@ class AlertVaultTests: BitwardenTestCase { // swiftlint:disable:this type_body_l
         let cipher = CipherView.loginFixture(id: "123", name: "Test Login")
         let alert = Alert.moreOptions(
             context: MoreOptionsAlertContext(
-                canArchive: false,
-                canCopyTotp: false,
-                canUnarchive: false,
+                actionKinds: [.view, .edit],
                 cipherView: cipher,
                 id: cipher.id!,
-                showEdit: true,
             ),
             action: { _ in },
         )
@@ -378,7 +574,63 @@ class AlertVaultTests: BitwardenTestCase { // swiftlint:disable:this type_body_l
         XCTAssertFalse(alert.alertActions.contains(where: { $0.title == Localizations.unarchive }))
     }
 
-    /// `static moreOptions(canCopyTotp:cipherView:hasMasterPassword:id:showEdit:action:)` returns
+    /// `moreOptions(context:action:)` returns
+    /// the appropriate options for `.passport` type
+    @MainActor
+    func test_moreOptions_passport() async throws {
+        var capturedAction: MoreOptionsAction?
+        let action: (MoreOptionsAction) -> Void = { action in
+            capturedAction = action
+        }
+        let cipher = CipherView.fixture(
+            edit: false,
+            id: "123",
+            name: "Test Cipher",
+            passport: .fixture(),
+            type: .passport,
+            viewPassword: true,
+        )
+        let alert = Alert.moreOptions(
+            context: MoreOptionsAlertContext(
+                actionKinds: [.view, .edit, .copyPassportNumber],
+                cipherView: cipher,
+                id: cipher.id!,
+            ),
+            action: action,
+        )
+        XCTAssertEqual(alert.title, cipher.name)
+        XCTAssertEqual(alert.preferredStyle, .actionSheet)
+        XCTAssertEqual(alert.alertActions.count, 4)
+
+        try await alert.tapAction(byIndex: 0, withTitle: Localizations.view)
+        XCTAssertEqual(capturedAction, .view(id: "123"))
+        capturedAction = nil
+
+        try await alert.tapAction(byIndex: 1, withTitle: Localizations.edit)
+        XCTAssertEqual(
+            capturedAction,
+            .edit(cipherView: cipher),
+        )
+        capturedAction = nil
+
+        try await alert.tapAction(byIndex: 2, withTitle: Localizations.copyPassportNumber)
+        XCTAssertEqual(
+            capturedAction,
+            .copy(
+                toast: Localizations.passportNumber,
+                value: "P1234567",
+                requiresMasterPasswordReprompt: true,
+                logEvent: nil,
+                cipherId: "123",
+            ),
+        )
+        capturedAction = nil
+
+        try await alert.tapAction(byIndex: 3, withTitle: Localizations.cancel)
+        XCTAssertNil(capturedAction)
+    }
+
+    /// `moreOptions(context:action:)` returns
     /// the appropriate options for `.sshKey` type
     @MainActor
     func test_moreOptions_sshKey() async throws { // swiftlint:disable:this function_body_length
@@ -396,12 +648,9 @@ class AlertVaultTests: BitwardenTestCase { // swiftlint:disable:this type_body_l
         )
         let alert = Alert.moreOptions(
             context: MoreOptionsAlertContext(
-                canArchive: false,
-                canCopyTotp: false,
-                canUnarchive: false,
+                actionKinds: [.view, .edit, .copyPublicKey, .copyPrivateKey, .copyFingerprint],
                 cipherView: cipher,
                 id: cipher.id!,
-                showEdit: true,
             ),
             action: action,
         )
@@ -474,12 +723,9 @@ class AlertVaultTests: BitwardenTestCase { // swiftlint:disable:this type_body_l
         let cipher = CipherView.loginFixture(archivedDate: .now, id: "123", name: "Test Login")
         let alert = Alert.moreOptions(
             context: MoreOptionsAlertContext(
-                canArchive: false,
-                canCopyTotp: false,
-                canUnarchive: true,
+                actionKinds: [.view, .edit, .unarchive],
                 cipherView: cipher,
                 id: cipher.id!,
-                showEdit: true,
             ),
             action: action,
         )
@@ -512,6 +758,161 @@ class AlertVaultTests: BitwardenTestCase { // swiftlint:disable:this type_body_l
         XCTAssertEqual(subject.message, Localizations.pushNotificationAlert)
         XCTAssertEqual(subject.alertActions.first?.title, Localizations.okGotIt)
         XCTAssertEqual(subject.alertActions.first?.style, .default)
+    }
+
+    /// `sendTypeRestrictedByPolicy(_:action:)` returns an `Alert` notifying the user that an
+    /// enterprise policy restricts them to a single Send type.
+    func test_sendTypeRestrictedByPolicy() async throws {
+        var called = false
+        let subject = Alert.sendTypeRestrictedByPolicy(.text) { called = true }
+
+        XCTAssertNil(subject.title)
+        XCTAssertEqual(subject.message, Localizations.dueToAnEnterprisePolicyYouCanOnlyCreateTextSends)
+        XCTAssertEqual(subject.alertActions.count, 1)
+        XCTAssertEqual(subject.alertActions[0].title, Localizations.ok)
+        XCTAssertEqual(subject.alertActions[0].style, .default)
+
+        try await subject.tapAction(title: Localizations.ok)
+        XCTAssertTrue(called)
+    }
+
+    /// `sendTypeRestrictedByPolicy(_:action:)` returns the File Sends message when File is the allowed type.
+    func test_sendTypeRestrictedByPolicy_file() {
+        let subject = Alert.sendTypeRestrictedByPolicy(.file) {}
+
+        XCTAssertEqual(subject.message, Localizations.dueToAnEnterprisePolicyYouCanOnlyCreateFileSends)
+    }
+
+    /// `sendTypeRestrictedByPolicy(_:action:)` returns the generic policy message when the allowed type is unknown.
+    func test_sendTypeRestrictedByPolicy_unknown() {
+        let subject = Alert.sendTypeRestrictedByPolicy(.unknown) {}
+
+        XCTAssertEqual(subject.message, Localizations.sendOptionsPolicyInEffect)
+    }
+
+    /// `specificPeopleUnavailable(isInAppUpgradeAvailable:action:)` returns an `Alert` notifying the user that the
+    /// "Specific People" Send feature requires Premium.
+    func test_specificPeopleUnavailable() async throws {
+        var called = false
+        let subject = Alert.specificPeopleUnavailable(isInAppUpgradeAvailable: false) { called = true }
+
+        XCTAssertEqual(subject.title, Localizations.premiumSubscriptionRequired)
+        XCTAssertEqual(subject.message, Localizations.sharingWithSpecificPeopleIsPremiumFeatureDescriptionLong)
+        XCTAssertEqual(subject.alertActions.count, 2)
+        XCTAssertEqual(subject.alertActions[0].title, Localizations.upgradeToPremium)
+        XCTAssertEqual(subject.alertActions[0].style, .default)
+        XCTAssertEqual(subject.alertActions[1].title, Localizations.cancel)
+        XCTAssertEqual(subject.alertActions[1].style, .cancel)
+
+        let preferredAction = try XCTUnwrap(subject.preferredAction)
+        XCTAssertTrue(preferredAction === subject.alertActions[0])
+
+        try await subject.tapAction(title: Localizations.upgradeToPremium)
+        XCTAssertTrue(called)
+    }
+
+    /// `specificPeopleUnavailable(isInAppUpgradeAvailable:action:)` doesn't call action when cancel is tapped.
+    func test_specificPeopleUnavailable_cancel() async throws {
+        var called = false
+        let subject = Alert.specificPeopleUnavailable(isInAppUpgradeAvailable: false) { called = true }
+
+        try await subject.tapCancel()
+        XCTAssertFalse(called)
+    }
+
+    /// `specificPeopleUnavailable(isInAppUpgradeAvailable:action:)` titles the upgrade action "Explore Premium"
+    /// and calls the action when the in-app upgrade is available.
+    func test_specificPeopleUnavailable_inAppUpgradeAvailable() async throws {
+        var called = false
+        let subject = Alert.specificPeopleUnavailable(isInAppUpgradeAvailable: true) { called = true }
+
+        XCTAssertEqual(subject.alertActions.count, 2)
+        XCTAssertEqual(subject.alertActions[0].title, Localizations.explorePremium)
+        XCTAssertEqual(subject.alertActions[0].style, .default)
+        XCTAssertEqual(subject.alertActions[1].title, Localizations.cancel)
+
+        let preferredAction = try XCTUnwrap(subject.preferredAction)
+        XCTAssertTrue(preferredAction === subject.alertActions[0])
+
+        try await subject.tapAction(title: Localizations.explorePremium)
+        XCTAssertTrue(called)
+    }
+
+    /// `syncUnsuccessful(message:tryAgainHandler:)` returns an `Alert` notifying the user that the
+    /// vault sync failed, with an option to try again.
+    func test_syncUnsuccessful() async throws {
+        var called = false
+        let subject = Alert.syncUnsuccessful(message: "sync error message") { called = true }
+
+        XCTAssertEqual(subject.title, Localizations.syncUnsuccessful)
+        XCTAssertEqual(subject.message, "sync error message")
+        XCTAssertEqual(subject.alertActions.count, 2)
+        XCTAssertEqual(subject.alertActions[0].title, Localizations.notNow)
+        XCTAssertEqual(subject.alertActions[0].style, .cancel)
+        XCTAssertEqual(subject.alertActions[1].title, Localizations.tryAgain)
+        XCTAssertEqual(subject.alertActions[1].style, .default)
+        XCTAssertNil(subject.preferredAction)
+
+        try await subject.tapAction(title: Localizations.tryAgain)
+        XCTAssertTrue(called)
+    }
+
+    /// `syncUnsuccessful(message:tryAgainHandler:)` doesn't call the try again handler when
+    /// "Not now" is tapped.
+    func test_syncUnsuccessful_notNow() async throws {
+        var called = false
+        let subject = Alert.syncUnsuccessful(message: "sync error message") { called = true }
+
+        try await subject.tapAction(title: Localizations.notNow)
+        XCTAssertFalse(called)
+    }
+
+    /// `totpPremiumRequired(isInAppUpgradeAvailable:action:)` returns an `Alert` notifying the user that a Premium
+    /// subscription is required to view TOTP codes.
+    func test_totpPremiumRequired() async throws {
+        var called = false
+        let subject = Alert.totpPremiumRequired(isInAppUpgradeAvailable: false) { called = true }
+
+        XCTAssertEqual(subject.title, Localizations.premiumSubscriptionRequired)
+        XCTAssertEqual(subject.message, Localizations.premiumRequiredTOTPDescriptionLong)
+        XCTAssertEqual(subject.alertActions.count, 2)
+        XCTAssertEqual(subject.alertActions[0].title, Localizations.upgradeToPremium)
+        XCTAssertEqual(subject.alertActions[0].style, .default)
+        XCTAssertEqual(subject.alertActions[1].title, Localizations.cancel)
+        XCTAssertEqual(subject.alertActions[1].style, .cancel)
+
+        let preferredAction = try XCTUnwrap(subject.preferredAction)
+        XCTAssertTrue(preferredAction === subject.alertActions[0])
+
+        try await subject.tapAction(title: Localizations.upgradeToPremium)
+        XCTAssertTrue(called)
+    }
+
+    /// `totpPremiumRequired(isInAppUpgradeAvailable:action:)` doesn't call action when cancel is tapped.
+    func test_totpPremiumRequired_cancel() async throws {
+        var called = false
+        let subject = Alert.totpPremiumRequired(isInAppUpgradeAvailable: false) { called = true }
+
+        try await subject.tapCancel()
+        XCTAssertFalse(called)
+    }
+
+    /// `totpPremiumRequired(isInAppUpgradeAvailable:action:)` titles the upgrade action "Explore Premium"
+    /// and calls the action when the in-app upgrade is available.
+    func test_totpPremiumRequired_inAppUpgradeAvailable() async throws {
+        var called = false
+        let subject = Alert.totpPremiumRequired(isInAppUpgradeAvailable: true) { called = true }
+
+        XCTAssertEqual(subject.alertActions.count, 2)
+        XCTAssertEqual(subject.alertActions[0].title, Localizations.explorePremium)
+        XCTAssertEqual(subject.alertActions[0].style, .default)
+        XCTAssertEqual(subject.alertActions[1].title, Localizations.cancel)
+
+        let preferredAction = try XCTUnwrap(subject.preferredAction)
+        XCTAssertTrue(preferredAction === subject.alertActions[0])
+
+        try await subject.tapAction(title: Localizations.explorePremium)
+        XCTAssertTrue(called)
     }
 
     /// `updateEncryptionSettings(_:)` constructs an `Alert` notifying the user to update their

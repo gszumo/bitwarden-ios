@@ -10,10 +10,11 @@ import XCTest
 
 // MARK: - VaultListSectionsBuilderFolderTests
 
-class VaultListSectionsBuilderFolderTests: BitwardenTestCase {
+class VaultListSectionsBuilderFolderTests: BitwardenTestCase { // swiftlint:disable:this type_body_length
     // MARK: Properties
 
     var clientService: MockClientService!
+    var configService: MockConfigService!
     var errorReporter: MockErrorReporter!
     var subject: DefaultVaultListSectionsBuilder!
 
@@ -23,6 +24,7 @@ class VaultListSectionsBuilderFolderTests: BitwardenTestCase {
         super.setUp()
 
         clientService = MockClientService()
+        configService = MockConfigService()
         errorReporter = MockErrorReporter()
     }
 
@@ -30,6 +32,7 @@ class VaultListSectionsBuilderFolderTests: BitwardenTestCase {
         super.tearDown()
 
         clientService = nil
+        configService = nil
         errorReporter = nil
         subject = nil
     }
@@ -46,9 +49,9 @@ class VaultListSectionsBuilderFolderTests: BitwardenTestCase {
                     .fixture(id: "2", name: "afolder2"),
                     .fixture(id: "3", name: "folder3"),
                 ],
-                foldersCount: [
-                    "1": 20,
-                    "2": 5,
+                folderCipherIds: [
+                    "1": .cipherIds(20, prefix: "folder1"),
+                    "2": .cipherIds(5, prefix: "folder2"),
                 ],
             ),
         )
@@ -65,6 +68,29 @@ class VaultListSectionsBuilderFolderTests: BitwardenTestCase {
         }
     }
 
+    /// `addFoldersSection(nestedFolderId:)` names the section "My folders" when the
+    /// `vfo1-foundation` feature flag is enabled.
+    @MainActor
+    func test_addFoldersSection_vfo1FoundationEnabled() async throws {
+        configService.featureFlagsBool[.vfo1Foundation] = true
+        setUpSubject(
+            withData: VaultListPreparedData(
+                folders: [
+                    .fixture(id: "1", name: "folder1"),
+                ],
+            ),
+        )
+
+        let vaultListData = try await subject.addFoldersSection().build()
+
+        assertInlineSnapshot(of: vaultListData.sections.dump(), as: .lines) {
+            """
+            Section[Folders]: My folders
+              - Group[1]: folder1 (0)
+            """
+        }
+    }
+
     /// `addFoldersSection(nestedFolderId:)` adds the folders section to the list of sections
     /// with the count of ciphers per folder. However, given that one of them has `nil` ID, it's ignored and
     /// a error is logged.
@@ -76,9 +102,9 @@ class VaultListSectionsBuilderFolderTests: BitwardenTestCase {
                     .fixture(id: "2", name: "afolder2"),
                     .fixture(id: "3", name: "folder3"),
                 ],
-                foldersCount: [
-                    "1": 20,
-                    "2": 5,
+                folderCipherIds: [
+                    "1": .cipherIds(20, prefix: "folder1"),
+                    "2": .cipherIds(5, prefix: "folder2"),
                 ],
             ),
         )
@@ -99,7 +125,8 @@ class VaultListSectionsBuilderFolderTests: BitwardenTestCase {
     }
 
     /// `addFoldersSection(nestedFolderId:)` adds the folders section to the list of sections
-    /// with the count of ciphers per folder under the nested folder ID.
+    /// with the count of ciphers per folder under the nested folder ID, including the unique ciphers
+    /// of each folder's descendant folders.
     func test_addFoldersSection_withNestedFolderId() async throws {
         setUpSubject(
             withData: VaultListPreparedData(
@@ -110,9 +137,10 @@ class VaultListSectionsBuilderFolderTests: BitwardenTestCase {
                     .fixture(id: "4", name: "fol2/sub2"),
                     .fixture(id: "5", name: "fol2/sub2/sub1"),
                 ],
-                foldersCount: [
-                    "3": 15,
-                    "4": 6,
+                folderCipherIds: [
+                    "3": .cipherIds(15, prefix: "folder3"),
+                    "4": .cipherIds(6, prefix: "folder4"),
+                    "5": ["folder4-cipher-0", "folder5-cipher-0"],
                 ],
             ),
         )
@@ -123,7 +151,7 @@ class VaultListSectionsBuilderFolderTests: BitwardenTestCase {
             """
             Section[Folders]: Folders
               - Group[3]: sub1 (15)
-              - Group[4]: sub2 (6)
+              - Group[4]: sub2 (7)
             """
         }
     }
@@ -138,9 +166,9 @@ class VaultListSectionsBuilderFolderTests: BitwardenTestCase {
                     .fixture(id: "2", name: "afolder2"),
                     .fixture(id: "3", name: "folder3"),
                 ],
-                foldersCount: [
-                    "1": 20,
-                    "2": 5,
+                folderCipherIds: [
+                    "1": .cipherIds(20, prefix: "folder1"),
+                    "2": .cipherIds(5, prefix: "folder2"),
                 ],
                 noFolderItems: [
                     .fixture(cipherListView: .fixture(id: "2", name: "Cipher2")),
@@ -203,9 +231,9 @@ class VaultListSectionsBuilderFolderTests: BitwardenTestCase {
                     .fixture(id: "2", name: "afolder2"),
                     .fixture(id: "3", name: "folder3"),
                 ],
-                foldersCount: [
-                    "1": 20,
-                    "2": 5,
+                folderCipherIds: [
+                    "1": .cipherIds(20, prefix: "folder1"),
+                    "2": .cipherIds(5, prefix: "folder2"),
                 ],
                 noFolderItems: [
                     .fixture(cipherListView: .fixture(id: "1", name: "Cipher1")),
@@ -244,9 +272,9 @@ class VaultListSectionsBuilderFolderTests: BitwardenTestCase {
                     .fixture(id: "2", name: "afolder2"),
                     .fixture(id: "3", name: "folder3"),
                 ],
-                foldersCount: [
-                    "1": 20,
-                    "2": 5,
+                folderCipherIds: [
+                    "1": .cipherIds(20, prefix: "folder1"),
+                    "2": .cipherIds(5, prefix: "folder2"),
                 ],
                 noFolderItems: noFolderItems,
             ),
@@ -265,6 +293,36 @@ class VaultListSectionsBuilderFolderTests: BitwardenTestCase {
         }
     }
 
+    /// `addFoldersSection(nestedFolderId:)` includes the unique ciphers of all descendant folders at
+    /// any depth in a folder's count.
+    func test_addFoldersSection_countIncludesDescendantFolders() async throws {
+        setUpSubject(
+            withData: VaultListPreparedData(
+                folders: [
+                    .fixture(id: "1", name: "F1"),
+                    .fixture(id: "2", name: "F1/Child1"),
+                    .fixture(id: "3", name: "F1/Child1/Grandchild"),
+                    .fixture(id: "4", name: "F1/Child2"),
+                ],
+                folderCipherIds: [
+                    "1": ["a", "b", "c", "d"],
+                    "2": ["e", "f"],
+                    "3": ["g", "h"],
+                    "4": ["d", "i"],
+                ],
+            ),
+        )
+
+        let vaultListData = try await subject.addFoldersSection().build()
+
+        assertInlineSnapshot(of: vaultListData.sections.dump(), as: .lines) {
+            """
+            Section[Folders]: Folders
+              - Group[1]: F1 (9)
+            """
+        }
+    }
+
     // MARK: Private
 
     /// Sets up the subject with the appropriate `VaultListPreparedData`.
@@ -274,8 +332,9 @@ class VaultListSectionsBuilderFolderTests: BitwardenTestCase {
         subject = DefaultVaultListSectionsBuilder(
             clientService: clientService,
             collectionHelper: collectionHelper,
+            configService: configService,
             errorReporter: errorReporter,
-            stateService: MockStateService(),
+            premiumStatusService: MockPremiumStatusService.withDefaults(),
             withData: withData,
         )
     }

@@ -26,6 +26,40 @@ public struct DebugMenuView: View {
                 Text("SSO cookies")
             }
 
+            Section {
+                accountDecryptionSection
+            } header: {
+                Text("Account decryption")
+            }
+
+            Section {
+                fillAssistSection
+            } header: {
+                Text("Fill Assist")
+            }
+
+            Section {
+                autofillActionCardSection
+            } header: {
+                Text("Autofill banner")
+            }
+
+            Section {
+                accountSetupOnboardingSection
+            } header: {
+                Text("Account setup onboarding")
+            } footer: {
+                Text("Lock and unlock, or log in again, to see onboarding. Steps for what's already on are skipped.")
+            }
+
+            Section {
+                premiumTrialSection
+            } header: {
+                Text("Premium trial")
+            } footer: {
+                Text("Resets the welcome, the last-day alert and the acknowledged end of the trial on this device.")
+            }
+
             userIDSection
 
             Section {
@@ -103,6 +137,78 @@ public struct DebugMenuView: View {
             }
             .accessibilityLabel("RefreshFeatureFlagsButton")
         }
+    }
+
+    /// Actions that allow to manipulate cached account-decryption state to support testing
+    /// of edge cases (e.g. PM-31723: profile cached before the server added `masterPasswordUnlock`).
+    private var accountDecryptionSection: some View {
+        AsyncButton {
+            await store.perform(.clearMasterPasswordUnlock)
+        } label: {
+            Text(Localizations.clearMasterPasswordUnlock)
+        }
+        .accessibilityIdentifier("ClearMasterPasswordUnlockButton")
+    }
+
+    /// The section for marking account setup onboarding as pending for the active account, so
+    /// onboarding is evaluated again the next time the user unlocks or logs in.
+    private var accountSetupOnboardingSection: some View {
+        AsyncButton {
+            await store.perform(.markAccountSetupOnboardingPending)
+        } label: {
+            Text("Show account setup onboarding again")
+        }
+        .accessibilityIdentifier("ShowAccountSetupOnboardingAgainButton")
+    }
+
+    /// The section for resetting the vault's autofill action card dismissal and opt-out, so QA can
+    /// test the dismiss and "Don't remind me again" flows again without restarting the app.
+    private var autofillActionCardSection: some View {
+        Group {
+            AsyncButton {
+                await store.perform(.clearAutofillActionCardDismissal)
+            } label: {
+                Text("Reset banner dismissal (X)")
+            }
+            .accessibilityIdentifier("ResetAutofillActionCardDismissalButton")
+
+            AsyncButton {
+                await store.perform(.clearAutofillActionCardOptOut)
+            } label: {
+                Text("Reset \u{201C}Don\u{2019}t remind me again\u{201D}")
+            }
+            .accessibilityIdentifier("ResetAutofillActionCardOptOutButton")
+        }
+    }
+
+    /// The section for adding a Fill Assist debug rule and clearing the cached rules, to support
+    /// testing Fill Assist against custom pages without waiting for a real forms-map sync.
+    private var fillAssistSection: some View {
+        Group {
+            Button {
+                store.send(.addFillAssistRuleTapped)
+            } label: {
+                Text("Add fill assist rule")
+            }
+            .accessibilityIdentifier("AddFillAssistRuleButton")
+
+            AsyncButton {
+                await store.perform(.clearFillAssistCache)
+            } label: {
+                Text("Clear fill assist cache")
+            }
+            .accessibilityIdentifier("ClearFillAssistCacheButton")
+        }
+    }
+
+    /// The section for resetting the reverse Premium trial notices the active account has seen.
+    private var premiumTrialSection: some View {
+        AsyncButton {
+            await store.perform(.resetPremiumTrialNotices)
+        } label: {
+            Text("Show Premium trial notices again")
+        }
+        .accessibilityIdentifier("ShowPremiumTrialNoticesAgainButton")
     }
 
     /// The SSO cookies section.

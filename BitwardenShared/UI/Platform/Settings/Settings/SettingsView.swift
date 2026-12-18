@@ -9,28 +9,45 @@ import SwiftUI
 struct SettingsView: View {
     // MARK: Properties
 
+    /// An object used to open urls from this view.
+    @Environment(\.openURL) private var openURL
+
     /// The `Store` for this view.
     @ObservedObject var store: Store<SettingsState, SettingsAction, SettingsEffect>
 
     // MARK: View
 
     var body: some View {
-        settingsItems
-            .scrollView()
-            .navigationBar(title: Localizations.settings, titleDisplayMode: .inline)
-            .task {
-                await store.perform(.appeared)
-            }
-            .toolbar {
-                closeToolbarItem(hidden: store.state.presentationMode != .preLogin) {
-                    store.send(.dismiss)
-                }
-
-                largeNavigationTitleToolbarItem(
-                    Localizations.settings,
-                    hidden: store.state.presentationMode != .tab,
+        VStack(spacing: 16) {
+            if store.state.shouldShowUpgradedToPremiumActionCard {
+                UpgradedToPremiumActionCardView(
+                    onDismiss: { await store.perform(.dismissUpgradedToPremiumActionCard) },
+                    onLearnMore: { store.send(.learnMoreAboutPremium) },
                 )
             }
+
+            settingsItems
+        }
+        .scrollView()
+        .navigationBar(title: Localizations.settings, titleDisplayMode: .inline)
+        .task {
+            await store.perform(.appeared)
+        }
+        .onChange(of: store.state.url) { newValue in
+            guard let url = newValue else { return }
+            openURL(url)
+            store.send(.clearUrl)
+        }
+        .toolbar {
+            closeToolbarItem(hidden: store.state.presentationMode != .preLogin) {
+                store.send(.dismiss)
+            }
+
+            largeNavigationTitleToolbarItem(
+                Localizations.settings,
+                hidden: store.state.presentationMode != .tab,
+            )
+        }
     }
 
     // MARK: Private views
@@ -127,10 +144,13 @@ struct SettingsView: View {
     /// The plan settings row.
     private var planRow: some View {
         SettingsListItem(
-            Localizations.plan,
+            store.state.planRowTitle,
+            badgeValue: store.state.planBadgeValue,
             icon: SharedAsset.Icons.card24,
+            subtitle: store.state.planRowSubtitle,
+            subtitleColor: SharedAsset.Colors.fgAccentPrimaryStrong.swiftUIColor,
         ) {
-            store.send(.planPressed)
+            Task { await store.perform(.planPressed) }
         } trailingContent: {
             chevron
         }

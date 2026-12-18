@@ -1,4 +1,5 @@
 import BitwardenKit
+import BitwardenResources
 import BitwardenSdk
 import InlineSnapshotTesting
 import XCTest
@@ -33,6 +34,57 @@ class GeneratorStateTests: BitwardenTestCase { // swiftlint:disable:this type_bo
         subject.presentationMode = .tab
 
         XCTAssertEqual(subject.availableGeneratorTypes, [.password, .passphrase, .username])
+    }
+
+    /// `GeneratorType.copyButtonAccessibilityLabel` returns the accessibility label for the
+    /// buttons used to copy the generated value to the clipboard, for each generator type.
+    func test_copyButtonAccessibilityLabel() {
+        XCTAssertEqual(GeneratorType.passphrase.copyButtonAccessibilityLabel, Localizations.copyPassphrase)
+        XCTAssertEqual(GeneratorType.password.copyButtonAccessibilityLabel, Localizations.copyPassword)
+        XCTAssertEqual(GeneratorType.username.copyButtonAccessibilityLabel, Localizations.copyUsername)
+    }
+
+    /// `GeneratorType.fillButtonTitle` returns the title of the button used to fill the
+    /// generated value into the field the user came from, for each generator type.
+    func test_fillButtonTitle() {
+        XCTAssertEqual(GeneratorType.passphrase.fillButtonTitle, Localizations.useThisPassphrase)
+        XCTAssertEqual(GeneratorType.password.fillButtonTitle, Localizations.useThisPassword)
+        XCTAssertEqual(GeneratorType.username.fillButtonTitle, Localizations.useThisUsername)
+    }
+
+    /// `GeneratorType.regenerateButtonAccessibilityLabel` returns the accessibility label for the
+    /// button used to regenerate the generated value, for each generator type.
+    func test_regenerateButtonAccessibilityLabel() {
+        XCTAssertEqual(GeneratorType.passphrase.regenerateButtonAccessibilityLabel, Localizations.generatePassphrase)
+        XCTAssertEqual(GeneratorType.password.regenerateButtonAccessibilityLabel, Localizations.generatePassword)
+        XCTAssertEqual(GeneratorType.username.regenerateButtonAccessibilityLabel, Localizations.generateUsername)
+    }
+
+    /// `hasGeneratedValue` is `false` when the generated value is empty or the placeholder
+    /// username, and `true` otherwise.
+    func test_hasGeneratedValue() {
+        var subject = GeneratorState()
+
+        subject.generatedValue = ""
+        XCTAssertFalse(subject.hasGeneratedValue)
+
+        subject.generatedValue = Constants.defaultGeneratedUsername
+        XCTAssertFalse(subject.hasGeneratedValue)
+
+        subject.generatedValue = "password"
+        XCTAssertTrue(subject.hasGeneratedValue)
+    }
+
+    /// `PresentationMode.isCreateLoginButtonVisible` is only `true` when presented in a tab.
+    func test_isCreateLoginButtonVisible() {
+        XCTAssertTrue(GeneratorState.PresentationMode.tab.isCreateLoginButtonVisible)
+        XCTAssertFalse(GeneratorState.PresentationMode.inPlace.isCreateLoginButtonVisible)
+    }
+
+    /// `PresentationMode.isFillButtonVisible` is only `true` when presented in place.
+    func test_isFillButtonVisible() {
+        XCTAssertFalse(GeneratorState.PresentationMode.tab.isFillButtonVisible)
+        XCTAssertTrue(GeneratorState.PresentationMode.inPlace.isFillButtonVisible)
     }
 
     /// `formSections` returns the sections and fields for generating a passphrase.
@@ -543,6 +595,8 @@ class GeneratorStateTests: BitwardenTestCase { // swiftlint:disable:this type_bo
         XCTAssertTrue(subject.canGenerateUsername)
 
         subject.usernameGeneratorType = .plusAddressedEmail
+        XCTAssertFalse(subject.canGenerateUsername)
+        subject.email = "user@bitwarden.com"
         XCTAssertTrue(subject.canGenerateUsername)
 
         subject.usernameGeneratorType = .randomWord
@@ -584,6 +638,67 @@ class GeneratorStateTests: BitwardenTestCase { // swiftlint:disable:this type_bo
         XCTAssertFalse(subject.canGenerateUsername)
         subject.simpleLoginAPIKey = "apiKey"
         XCTAssertTrue(subject.canGenerateUsername)
+    }
+
+    /// `usernameState.missingRequiredFieldName` returns the name of the first empty required field
+    /// for each username generator type and forwarded email service, or `nil` when none are missing.
+    func test_usernameState_missingRequiredFieldName() {
+        var subject = GeneratorState().usernameState
+
+        subject.usernameGeneratorType = .catchAllEmail
+        XCTAssertEqual(subject.missingRequiredFieldName, Localizations.domainName)
+        subject.domain = "example.com"
+        XCTAssertNil(subject.missingRequiredFieldName)
+
+        subject.usernameGeneratorType = .plusAddressedEmail
+        XCTAssertEqual(subject.missingRequiredFieldName, Localizations.email)
+        subject.email = "user@bitwarden.com"
+        XCTAssertNil(subject.missingRequiredFieldName)
+
+        subject.usernameGeneratorType = .randomWord
+        XCTAssertNil(subject.missingRequiredFieldName)
+
+        subject.usernameGeneratorType = .forwardedEmail
+
+        subject.forwardedEmailService = .addyIO
+        XCTAssertEqual(subject.missingRequiredFieldName, Localizations.apiAccessToken)
+        subject.addyIODomainName = "bitwarden.com"
+        XCTAssertEqual(subject.missingRequiredFieldName, Localizations.apiAccessToken)
+        subject.addyIODomainName = ""
+        subject.addyIOAPIAccessToken = "token"
+        XCTAssertEqual(subject.missingRequiredFieldName, Localizations.domainName)
+        subject.addyIODomainName = "bitwarden.com"
+        XCTAssertNil(subject.missingRequiredFieldName)
+
+        subject.forwardedEmailService = .duckDuckGo
+        XCTAssertEqual(subject.missingRequiredFieldName, Localizations.apiKey)
+        subject.duckDuckGoAPIKey = "apiKey"
+        XCTAssertNil(subject.missingRequiredFieldName)
+
+        subject.forwardedEmailService = .fastmail
+        XCTAssertEqual(subject.missingRequiredFieldName, Localizations.apiKey)
+        subject.fastmailAPIKey = "apiKey"
+        XCTAssertNil(subject.missingRequiredFieldName)
+
+        subject.forwardedEmailService = .firefoxRelay
+        XCTAssertEqual(subject.missingRequiredFieldName, Localizations.apiAccessToken)
+        subject.firefoxRelayAPIAccessToken = "token"
+        XCTAssertNil(subject.missingRequiredFieldName)
+
+        subject.forwardedEmailService = .forwardEmail
+        XCTAssertEqual(subject.missingRequiredFieldName, Localizations.apiKey)
+        subject.forwardEmailDomainName = "bitwarden.com"
+        XCTAssertEqual(subject.missingRequiredFieldName, Localizations.apiKey)
+        subject.forwardEmailDomainName = ""
+        subject.forwardEmailAPIToken = "token"
+        XCTAssertEqual(subject.missingRequiredFieldName, Localizations.domainName)
+        subject.forwardEmailDomainName = "bitwarden.com"
+        XCTAssertNil(subject.missingRequiredFieldName)
+
+        subject.forwardedEmailService = .simpleLogin
+        XCTAssertEqual(subject.missingRequiredFieldName, Localizations.apiKey)
+        subject.simpleLoginAPIKey = "apiKey"
+        XCTAssertNil(subject.missingRequiredFieldName)
     }
 
     /// `usernameState.update(with:)` sets the email type to random if an email website doesn't exist.

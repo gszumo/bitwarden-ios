@@ -24,6 +24,9 @@ extension Cipher {
             card: card,
             secureNote: secureNote,
             sshKey: sshKey,
+            bankAccount: bankAccount,
+            driversLicense: driversLicense,
+            passport: passport,
             favorite: favorite,
             reprompt: reprompt,
             organizationUseTotp: organizationUseTotp,
@@ -39,6 +42,7 @@ extension Cipher {
             revisionDate: revisionDate,
             archivedDate: archivedDate,
             data: data,
+            partialData: partialData,
         )
     }
 
@@ -62,6 +66,9 @@ extension Cipher {
             card: card,
             secureNote: secureNote,
             sshKey: sshKey,
+            bankAccount: bankAccount,
+            driversLicense: driversLicense,
+            passport: passport,
             favorite: favorite,
             reprompt: reprompt,
             organizationUseTotp: organizationUseTotp,
@@ -77,6 +84,7 @@ extension Cipher {
             revisionDate: revisionDate,
             archivedDate: archivedDate,
             data: data,
+            partialData: partialData,
         )
     }
 }

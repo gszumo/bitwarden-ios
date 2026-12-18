@@ -6,7 +6,7 @@ import Foundation
 
 /// A protocol for a `StateService` which manages the saved state of the app
 ///
-protocol StateService: AnyObject {
+protocol StateService: AnyObject, DebugStateService {
     /// The language option currently selected for the app.
     var appLanguage: LanguageOption { get set }
 
@@ -46,12 +46,6 @@ protocol StateService: AnyObject {
     ///
     func getSecretKey(userId: String?) async throws -> String?
 
-    /// Get whether to show website icons.
-    ///
-    /// - Returns: Whether to show the website icons.
-    ///
-    func getShowWebIcons() async -> Bool
-
     /// Gets the session timeout value for the logged in user.
     ///
     /// - Returns: The session timeout value.
@@ -83,12 +77,6 @@ protocol StateService: AnyObject {
     ///
     func setSecretKey(_ key: String, userId: String?) async throws
 
-    /// Set whether to show the website icons.
-    ///
-    /// - Parameter showWebIcons: Whether to show the website icons.
-    ///
-    func setShowWebIcons(_ showWebIcons: Bool) async
-
     // MARK: Publishers
 
     /// A publisher for the app theme.
@@ -96,12 +84,28 @@ protocol StateService: AnyObject {
     /// - Returns: A publisher for the app theme.
     ///
     func appThemePublisher() async -> AnyPublisher<AppTheme, Never>
+}
 
-    /// A publisher for whether or not to show the web icons.
-    ///
-    /// - Returns: A publisher for whether or not to show the web icons.
-    ///
-    func showWebIconsPublisher() async -> AnyPublisher<Bool, Never>
+// MARK: - DebugStateService
+
+extension StateService {
+    func addFillAssistDebugRule(
+        domain: String,
+        usernameFieldId: String,
+        passwordFieldId: String,
+    ) async throws {}
+
+    func clearAutofillActionCardDismissal() async {}
+
+    func clearAutofillActionCardOptOut() async {}
+
+    func clearFillAssistCache() async throws {}
+
+    func clearMasterPasswordUnlockForActiveAccount() async throws {}
+
+    func markAccountSetupOnboardingPendingForActiveAccount() async throws {}
+
+    func resetPremiumTrialNoticesForActiveAccount() async throws {}
 }
 
 // MARK: - StateServiceError
@@ -184,6 +188,10 @@ actor DefaultStateService:
         // no-op as there's no cookie to clear on the BWA app.
     }
 
+    func getActiveAccountCreationDate() async -> Date? {
+        nil
+    }
+
     func getActiveAccountId() async -> String {
         appSettingsStore.localUserId
     }
@@ -213,10 +221,6 @@ actor DefaultStateService:
     func getServerConfig(userId: String?) async throws -> ServerConfig? {
         let userId = try userId ?? getActiveAccountUserId()
         return appSettingsStore.serverConfig(userId: userId)
-    }
-
-    func getShowWebIcons() async -> Bool {
-        !appSettingsStore.disableWebIcons
     }
 
     func getVaultTimeout() async -> SessionTimeoutValue {
@@ -254,19 +258,10 @@ actor DefaultStateService:
         appSettingsStore.setServerConfig(config, userId: userId)
     }
 
-    func setShowWebIcons(_ showWebIcons: Bool) async {
-        appSettingsStore.disableWebIcons = !showWebIcons
-        showWebIconsSubject.send(showWebIcons)
-    }
-
     // MARK: Publishers
 
     func appThemePublisher() async -> AnyPublisher<AppTheme, Never> {
         appThemeSubject.eraseToAnyPublisher()
-    }
-
-    func showWebIconsPublisher() async -> AnyPublisher<Bool, Never> {
-        showWebIconsSubject.eraseToAnyPublisher()
     }
 
     // MARK: Private
@@ -277,6 +272,31 @@ actor DefaultStateService:
     ///
     private func getActiveAccountUserId() throws -> String {
         appSettingsStore.localUserId
+    }
+}
+
+// MARK: TOTPItemDisplayStateService
+
+extension DefaultStateService: TOTPItemDisplayStateService {
+    func getShowNextTOTPCode() async -> Bool {
+        appSettingsStore.showNextTOTPCode
+    }
+
+    func setShowNextTOTPCode(_ value: Bool) async {
+        appSettingsStore.showNextTOTPCode = value
+    }
+
+    func getShowWebIcons() async -> Bool {
+        !appSettingsStore.disableWebIcons
+    }
+
+    func setShowWebIcons(_ showWebIcons: Bool) async {
+        appSettingsStore.disableWebIcons = !showWebIcons
+        showWebIconsSubject.send(showWebIcons)
+    }
+
+    func showWebIconsPublisher() async -> AnyPublisher<Bool, Never> {
+        showWebIconsSubject.eraseToAnyPublisher()
     }
 }
 
@@ -291,5 +311,22 @@ extension DefaultStateService: BiometricsStateService {
     func setBiometricAuthenticationEnabled(_ isEnabled: Bool?, userId: String?) async throws {
         let userId = try userId ?? getActiveAccountUserId()
         appSettingsStore.setBiometricAuthenticationEnabled(isEnabled, for: userId)
+    }
+}
+
+// MARK: EnvironmentStateService
+
+extension DefaultStateService: EnvironmentStateService {
+    func getEnvironmentURLs(userId: String?) async throws -> EnvironmentURLData? {
+        // Authenticator has no account-scoped environment URLs.
+        nil
+    }
+
+    func getPreAuthEnvironmentURLs() async -> EnvironmentURLData? {
+        appSettingsStore.preAuthEnvironmentURLs
+    }
+
+    func setPreAuthEnvironmentURLs(_ urls: EnvironmentURLData) async {
+        appSettingsStore.preAuthEnvironmentURLs = urls
     }
 }

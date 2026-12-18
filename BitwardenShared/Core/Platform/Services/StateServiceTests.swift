@@ -14,7 +14,6 @@ class StateServiceTests: BitwardenTestCase { // swiftlint:disable:this type_body
     var dataStore: DataStore!
     var errorReporter: MockErrorReporter!
     var keychainRepository: MockKeychainRepository!
-    var timeProvider: MockTimeProvider!
     var userSessionKeychainRepository: MockUserSessionKeychainRepository!
     var subject: DefaultStateService!
 
@@ -27,7 +26,6 @@ class StateServiceTests: BitwardenTestCase { // swiftlint:disable:this type_body
         dataStore = DataStore(errorReporter: MockErrorReporter(), storeType: .memory)
         errorReporter = MockErrorReporter()
         keychainRepository = MockKeychainRepository()
-        timeProvider = MockTimeProvider(.currentTime)
         userSessionKeychainRepository = MockUserSessionKeychainRepository()
 
         subject = DefaultStateService(
@@ -35,7 +33,6 @@ class StateServiceTests: BitwardenTestCase { // swiftlint:disable:this type_body
             dataStore: dataStore,
             errorReporter: errorReporter,
             keychainRepository: keychainRepository,
-            timeProvider: timeProvider,
             userSessionKeychainRepository: userSessionKeychainRepository,
         )
     }
@@ -48,7 +45,6 @@ class StateServiceTests: BitwardenTestCase { // swiftlint:disable:this type_body
         errorReporter = nil
         keychainRepository = nil
         subject = nil
-        timeProvider = nil
         userSessionKeychainRepository = nil
     }
 
@@ -138,6 +134,39 @@ class StateServiceTests: BitwardenTestCase { // swiftlint:disable:this type_body
         XCTAssertEqual(publishedValues, [.default, .dark])
     }
 
+    /// `autofillActionCardDismissedDatePublisher()` publishes the time the autofill action card
+    /// was dismissed, and the time is persisted in the app settings store.
+    func test_autofillActionCardDismissedDatePublisher() async {
+        let date = Date(year: 2026, month: 1, day: 1)
+        var publishedValues = [Date?]()
+        let publisher = await subject.autofillActionCardDismissedDatePublisher()
+            .sink { publishedValues.append($0) }
+        defer { publisher.cancel() }
+
+        await subject.setAutofillActionCardDismissedDate(date)
+        XCTAssertEqual(appSettingsStore.autofillActionCardDismissedDateValue, date)
+
+        await subject.setAutofillActionCardDismissedDate(nil)
+
+        XCTAssertEqual(publishedValues, [nil, date, nil])
+        XCTAssertNil(appSettingsStore.autofillActionCardDismissedDateValue)
+    }
+
+    /// `autofillActionCardOptedOutPublisher()` publishes whether the user opted out of the autofill
+    /// action card, including when it's set and cleared.
+    func test_autofillActionCardOptedOutPublisher() async {
+        var publishedValues = [Bool]()
+        let publisher = await subject.autofillActionCardOptedOutPublisher()
+            .sink { publishedValues.append($0) }
+        defer { publisher.cancel() }
+
+        await subject.setAutofillActionCardOptedOut(true)
+        await subject.setAutofillActionCardOptedOut(false)
+
+        XCTAssertEqual(publishedValues, [false, true, false])
+        XCTAssertFalse(appSettingsStore.autofillActionCardOptedOutValue)
+    }
+
     /// `clearPins()` clears the user's pins.
     func test_clearPins() async throws {
         let account = Account.fixture()
@@ -159,6 +188,29 @@ class StateServiceTests: BitwardenTestCase { // swiftlint:disable:this type_body
         XCTAssertNil(appSettingsStore.encryptedPinByUserId["1"])
         XCTAssertNil(appSettingsStore.pinProtectedUserKey["1"])
         XCTAssertNil(appSettingsStore.pinProtectedUserKeyEnvelope["1"])
+    }
+
+    /// `clearPins(userId:)` clears the specified user's pins without affecting the active user's pins.
+    func test_clearPins_userId() async throws {
+        await subject.addAccount(.fixture(profile: .fixture(userId: "1")))
+        await subject.addAccount(.fixture(profile: .fixture(userId: "2")))
+
+        appSettingsStore.encryptedPinByUserId["1"] = "encryptedPin1"
+        appSettingsStore.pinProtectedUserKey["1"] = "pinProtectedUserKey1"
+        appSettingsStore.pinProtectedUserKeyEnvelope["1"] = "pinProtectedUserKeyEnvelope1"
+        appSettingsStore.encryptedPinByUserId["2"] = "encryptedPin2"
+        appSettingsStore.pinProtectedUserKey["2"] = "pinProtectedUserKey2"
+        appSettingsStore.pinProtectedUserKeyEnvelope["2"] = "pinProtectedUserKeyEnvelope2"
+
+        try await subject.clearPins(userId: "1")
+
+        XCTAssertNil(appSettingsStore.encryptedPinByUserId["1"])
+        XCTAssertNil(appSettingsStore.pinProtectedUserKey["1"])
+        XCTAssertNil(appSettingsStore.pinProtectedUserKeyEnvelope["1"])
+
+        XCTAssertEqual(appSettingsStore.encryptedPinByUserId["2"], "encryptedPin2")
+        XCTAssertEqual(appSettingsStore.pinProtectedUserKey["2"], "pinProtectedUserKey2")
+        XCTAssertEqual(appSettingsStore.pinProtectedUserKeyEnvelope["2"], "pinProtectedUserKeyEnvelope2")
     }
 
     /// `deleteAccount()` deletes the active user's account, removing it from the state.
@@ -214,91 +266,6 @@ class StateServiceTests: BitwardenTestCase { // swiftlint:disable:this type_body
         XCTAssertTrue(didSwitch)
     }
 
-    /// `doesActiveAccountHavePremium()` with premium personally and no organizations returns true.
-    func test_doesActiveAccountHavePremium_personalTrue_noOrganization() async throws {
-        await subject.addAccount(.fixture(profile: .fixture(hasPremiumPersonally: true)))
-        let hasPremium = await subject.doesActiveAccountHavePremium()
-        XCTAssertTrue(hasPremium)
-    }
-
-    /// `doesActiveAccountHavePremium()` with no premium personally and no organizations returns
-    /// false.
-    func test_doesActiveAccountHavePremium_personalFalse_noOrganization() async throws {
-        await subject.addAccount(.fixture(profile: .fixture(hasPremiumPersonally: false)))
-        let hasPremium = await subject.doesActiveAccountHavePremium()
-        XCTAssertFalse(hasPremium)
-    }
-
-    /// `doesActiveAccountHavePremium()` with nil premium personally and no organizations returns
-    /// false.
-    func test_doesActiveAccountHavePremium_personalNil_noOrganization() async throws {
-        await subject.addAccount(.fixture(profile: .fixture(hasPremiumPersonally: nil)))
-        let hasPremium = await subject.doesActiveAccountHavePremium()
-        XCTAssertFalse(hasPremium)
-    }
-
-    /// `doesActiveAccountHavePremium()` with premium personally and an organization without premium
-    /// returns true.
-    func test_doesActiveAccountHavePremium_personalTrue_organizationFalse() async throws {
-        await subject.addAccount(.fixture(profile: .fixture(hasPremiumPersonally: true)))
-        try await dataStore.replaceOrganizations([.fixture(usersGetPremium: false)], userId: "1")
-        let hasPremium = await subject.doesActiveAccountHavePremium()
-        XCTAssertTrue(hasPremium)
-    }
-
-    /// `doesActiveAccountHavePremium()` with no premium personally and an organization with premium
-    /// returns true.
-    func test_doesActiveAccountHavePremium_personalFalse_organizationTrue() async throws {
-        await subject.addAccount(.fixture(profile: .fixture(hasPremiumPersonally: false)))
-        try await dataStore.replaceOrganizations([.fixture(usersGetPremium: true)], userId: "1")
-        let hasPremium = await subject.doesActiveAccountHavePremium()
-        XCTAssertTrue(hasPremium)
-    }
-
-    /// `doesActiveAccountHavePremium()` with premium personally and an organization with premium
-    /// returns true.
-    func test_doesActiveAccountHavePremium_personalTrue_organizationTrue() async throws {
-        await subject.addAccount(.fixture(profile: .fixture(hasPremiumPersonally: true)))
-        try await dataStore.replaceOrganizations([.fixture(usersGetPremium: true)], userId: "1")
-        let hasPremium = await subject.doesActiveAccountHavePremium()
-        XCTAssertTrue(hasPremium)
-    }
-
-    /// `doesActiveAccountHavePremium()` with premium personally and an organization with premium
-    /// but disabled returns true.
-    func test_doesActiveAccountHavePremium_personalTrue_organizationTrueDisabled() async throws {
-        await subject.addAccount(.fixture(profile: .fixture(hasPremiumPersonally: true)))
-        try await dataStore.replaceOrganizations([.fixture(enabled: false, usersGetPremium: true)], userId: "1")
-        let hasPremium = await subject.doesActiveAccountHavePremium()
-        XCTAssertTrue(hasPremium)
-    }
-
-    /// `doesActiveAccountHavePremium()` with no premium personally and an organization with premium
-    /// but disabled returns false.
-    func test_doesActiveAccountHavePremium_personalFalse_organizationTrueDisabled() async throws {
-        await subject.addAccount(.fixture(profile: .fixture(hasPremiumPersonally: false)))
-        try await dataStore.replaceOrganizations([.fixture(enabled: false, usersGetPremium: true)], userId: "1")
-        let hasPremium = await subject.doesActiveAccountHavePremium()
-        XCTAssertFalse(hasPremium)
-    }
-
-    /// `doesActiveAccountHavePremium()` with no premium personally and an organization with premium
-    /// for a different user returns false.
-    func test_doesActiveAccountHavePremium_personalFalse_organizationTrueForOtherUser() async throws {
-        await subject.addAccount(.fixture(profile: .fixture(hasPremiumPersonally: false)))
-        try await dataStore.replaceOrganizations([.fixture(enabled: true, usersGetPremium: true)], userId: "2")
-        let hasPremium = await subject.doesActiveAccountHavePremium()
-        XCTAssertFalse(hasPremium)
-    }
-
-    /// `doesActiveAccountHavePremium()` with no accounts throws error internally which is logged and returns
-    /// `false` as default.
-    func test_doesActiveAccountHavePremium_throwsNoAccountLogsErrorAndReturnsFalse() async throws {
-        let hasPremium = await subject.doesActiveAccountHavePremium()
-        XCTAssertFalse(hasPremium)
-        XCTAssertEqual(errorReporter.errors as? [StateServiceError], [.noActiveAccount])
-    }
-
     /// `getAccessTokenExpirationDate(userId:)` gets the user's access token expiration date.
     func test_getAccessTokenExpirationDate() async throws {
         let date1 = Date(year: 2025, month: 1, day: 1)
@@ -322,76 +289,50 @@ class StateServiceTests: BitwardenTestCase { // swiftlint:disable:this type_body
         }
     }
 
-    /// `getAccountEncryptionKeys(_:)` returns the encryption keys for the user account.
-    func test_getAccountEncryptionKeys() async throws {
-        appSettingsStore.accountKeys["1"] = .fixture(
-            publicKeyEncryptionKeyPair: .fixture(wrappedPrivateKey: "1:WRAPPED_PRIVATE_KEY"),
-        )
-        appSettingsStore.accountKeys["2"] = .fixture(
-            publicKeyEncryptionKeyPair: .fixture(wrappedPrivateKey: "2:WRAPPED_PRIVATE_KEY"),
-        )
-        appSettingsStore.encryptedPrivateKeys["1"] = "1:PRIVATE_KEY"
-        appSettingsStore.encryptedPrivateKeys["2"] = "2:PRIVATE_KEY"
-        appSettingsStore.encryptedUserKeys["1"] = "1:USER_KEY"
-        appSettingsStore.encryptedUserKeys["2"] = "2:USER_KEY"
+    /// `getAccountCryptographicState(_:)` returns the cryptographic state for the user account.
+    func test_getAccountCryptographicState() async throws {
+        appSettingsStore.accountCryptographicStates["1"] = .v1(privateKey: "1:PRIVATE_KEY")
+        appSettingsStore.accountCryptographicStates["2"] = .fixtureV2()
 
         appSettingsStore.state?.activeUserId = nil
         await assertAsyncThrows(error: StateServiceError.noActiveAccount) {
-            _ = try await subject.getAccountEncryptionKeys()
+            _ = try await subject.getAccountCryptographicState()
         }
 
         await subject.addAccount(.fixture(profile: .fixture(userId: "1")))
-        let accountKeys = try await subject.getAccountEncryptionKeys()
+        let accountKeys = try await subject.getAccountCryptographicState()
         XCTAssertEqual(
             accountKeys,
-            AccountEncryptionKeys(
-                accountKeys: .fixture(
-                    publicKeyEncryptionKeyPair: .fixture(wrappedPrivateKey: "1:WRAPPED_PRIVATE_KEY"),
-                ),
-                encryptedPrivateKey: "1:PRIVATE_KEY",
-                encryptedUserKey: "1:USER_KEY",
-            ),
+            .v1(privateKey: "1:PRIVATE_KEY"),
         )
 
         await subject.addAccount(.fixture(profile: .fixture(userId: "2")))
-        let otherAccountKeys = try await subject.getAccountEncryptionKeys()
+        let otherAccountKeys = try await subject.getAccountCryptographicState()
         XCTAssertEqual(
             otherAccountKeys,
-            AccountEncryptionKeys(
-                accountKeys: .fixture(
-                    publicKeyEncryptionKeyPair: .fixture(wrappedPrivateKey: "2:WRAPPED_PRIVATE_KEY"),
-                ),
-                encryptedPrivateKey: "2:PRIVATE_KEY",
-                encryptedUserKey: "2:USER_KEY",
-            ),
+            .fixtureV2(),
         )
 
-        let accountKeysForUserId = try await subject.getAccountEncryptionKeys(userId: "1")
+        let accountKeysForUserId = try await subject.getAccountCryptographicState(userId: "1")
         XCTAssertEqual(
             accountKeysForUserId,
-            AccountEncryptionKeys(
-                accountKeys: .fixture(
-                    publicKeyEncryptionKeyPair: .fixture(wrappedPrivateKey: "1:WRAPPED_PRIVATE_KEY"),
-                ),
-                encryptedPrivateKey: "1:PRIVATE_KEY",
-                encryptedUserKey: "1:USER_KEY",
-            ),
+            .v1(privateKey: "1:PRIVATE_KEY"),
         )
     }
 
-    /// `getAccountEncryptionKeys(_:)` throws an error if there's no active account.
-    func test_getAccountEncryptionKeys_noAccount() async throws {
+    /// `getAccountCryptographicState(_:)` throws an error if there's no active account.
+    func test_getAccountCryptographicState_noAccount() async throws {
         await assertAsyncThrows(error: StateServiceError.noActiveAccount) {
-            _ = try await subject.getAccountEncryptionKeys()
+            _ = try await subject.getAccountCryptographicState()
         }
     }
 
-    /// `getAccountEncryptionKeys(_:)` throws an error if there's no private key.
-    func test_getAccountEncryptionKeys_noPrivateKey() async throws {
+    /// `getAccountCryptographicState(_:)` throws an error if there's no cryptographic state.
+    func test_getAccountCryptographicState_noCryptographicState() async throws {
         await subject.addAccount(.fixture(profile: .fixture(userId: "1")))
 
-        await assertAsyncThrows(error: StateServiceError.noEncryptedPrivateKey) {
-            _ = try await subject.getAccountEncryptionKeys()
+        await assertAsyncThrows(error: StateServiceError.noAccountCryptographicState) {
+            _ = try await subject.getAccountCryptographicState()
         }
     }
 
@@ -523,6 +464,29 @@ class StateServiceTests: BitwardenTestCase { // swiftlint:disable:this type_body
         XCTAssertEqual(activeAccount, account)
     }
 
+    /// `getActiveAccountCreationDate()` returns the creation date of the active account.
+    func test_getActiveAccountCreationDate() async {
+        let creationDate = Date(timeIntervalSince1970: 1_000_000_000)
+        await subject.addAccount(.fixture(profile: .fixture(creationDate: creationDate)))
+
+        let result = await subject.getActiveAccountCreationDate()
+        XCTAssertEqual(result, creationDate)
+    }
+
+    /// `getActiveAccountCreationDate()` returns `nil` when the active account has no creation date.
+    func test_getActiveAccountCreationDate_noCreationDate() async {
+        await subject.addAccount(.fixture(profile: .fixture(creationDate: nil)))
+
+        let result = await subject.getActiveAccountCreationDate()
+        XCTAssertNil(result)
+    }
+
+    /// `getActiveAccountCreationDate()` returns `nil` when there is no active account.
+    func test_getActiveAccountCreationDate_noActiveAccount() async {
+        let result = await subject.getActiveAccountCreationDate()
+        XCTAssertNil(result)
+    }
+
     /// `getAccounts()` returns the accounts when there's a single account.
     func test_getAccounts_singleAccount() async throws {
         let account = Account.fixture(profile: Account.AccountProfile.fixture(userId: "1"))
@@ -640,24 +604,6 @@ class StateServiceTests: BitwardenTestCase { // swiftlint:disable:this type_body
         XCTAssertTrue(hasShownOnboarding)
     }
 
-    /// `getPremiumUpgradeBannerDismissed(userId:)` returns whether the premium upgrade banner has been dismissed.
-    func test_getPremiumUpgradeBannerDismissed() async throws {
-        await subject.addAccount(.fixture())
-        var hasDismissedBanner = try await subject.getPremiumUpgradeBannerDismissed(userId: nil)
-        XCTAssertFalse(hasDismissedBanner)
-
-        appSettingsStore.premiumUpgradeBannerDismissedByUserId["1"] = true
-        hasDismissedBanner = try await subject.getPremiumUpgradeBannerDismissed(userId: nil)
-        XCTAssertTrue(hasDismissedBanner)
-    }
-
-    /// `getPremiumUpgradeBannerDismissed(userId:)` throws errors if no user exists.
-    func test_getPremiumUpgradeBannerDismissed_error() async throws {
-        await assertAsyncThrows(error: StateServiceError.noActiveAccount) {
-            _ = try await subject.getPremiumUpgradeBannerDismissed(userId: nil)
-        }
-    }
-
     /// `getBiometricAuthenticationEnabled(:)` returns biometric unlock preference of the active user.
     func test_getBiometricAuthenticationEnabled_default() async throws {
         await subject.addAccount(.fixture())
@@ -696,6 +642,23 @@ class StateServiceTests: BitwardenTestCase { // swiftlint:disable:this type_body
         XCTAssertEqual(value, .twoMinutes)
     }
 
+    /// `getCollapsedVaultListSectionIds()` returns the collapsed vault list section IDs for the
+    /// active account.
+    func test_getCollapsedVaultListSectionIds() async throws {
+        await subject.addAccount(.fixture())
+        appSettingsStore.collapsedVaultListSectionIdsByUserId["1"] = ["1", "2"]
+        let value = try await subject.getCollapsedVaultListSectionIds()
+        XCTAssertEqual(value, ["1", "2"])
+    }
+
+    /// `getCollapsedVaultListSectionIds()` returns an empty array if the active account doesn't have
+    /// a value set.
+    func test_getCollapsedVaultListSectionIds_notSet() async throws {
+        await subject.addAccount(.fixture())
+        let value = try await subject.getCollapsedVaultListSectionIds()
+        XCTAssertEqual(value, [])
+    }
+
     /// `getConnectToWatch()` returns the connect to watch value for the active account.
     func test_getConnectToWatch() async throws {
         await subject.addAccount(.fixture())
@@ -729,6 +692,15 @@ class StateServiceTests: BitwardenTestCase { // swiftlint:disable:this type_body
         let uriMatchType = await subject.getDefaultUriMatchType()
         XCTAssertEqual(uriMatchType, .domain)
         XCTAssertEqual(errorReporter.errors as? [StateServiceError], [.noActiveAccount])
+    }
+
+    /// `getFillAssistEnabled()` returns the Fill Assist enabled value for the active account.
+    func test_getFillAssistEnabled() async throws {
+        await subject.addAccount(.fixture())
+        appSettingsStore.fillAssistEnabledByUserId["1"] = true
+
+        let value = try await subject.getFillAssistEnabled()
+        XCTAssertTrue(value)
     }
 
     /// `getDisableAutoTotpCopy()` returns the disable auto-copy TOTP value for the active account.
@@ -979,6 +951,22 @@ class StateServiceTests: BitwardenTestCase { // swiftlint:disable:this type_body
         XCTAssertEqual(date, Date(year: 2024, month: 1, day: 1))
     }
 
+    /// `getOrganizationUserNotificationBannerDismissal()` gets the saved dismissal record for the active account.
+    func test_getOrganizationUserNotificationBannerDismissal() async throws {
+        await subject.addAccount(.fixture(profile: .fixture(userId: "1")))
+
+        let notSet = try await subject.getOrganizationUserNotificationBannerDismissal()
+        XCTAssertNil(notSet)
+
+        let dismissal = OrganizationUserNotificationBannerDismissal.fixture(
+            revisionDate: Date(year: 2024, month: 6, day: 1),
+            showAfterEveryLogin: true,
+        )
+        appSettingsStore.organizationUserNotificationBannerDismissals["1"] = dismissal
+        let result = try await subject.getOrganizationUserNotificationBannerDismissal()
+        XCTAssertEqual(result, dismissal)
+    }
+
     /// `getPasswordGenerationOptions()` gets the saved password generation options for the account.
     func test_getPasswordGenerationOptions() async throws {
         let options1 = PasswordGenerationOptions(length: 30)
@@ -1002,6 +990,32 @@ class StateServiceTests: BitwardenTestCase { // swiftlint:disable:this type_body
 
         let fetchedOptionsNoAccount = try await subject.getPasswordGenerationOptions(userId: "-1")
         XCTAssertNil(fetchedOptionsNoAccount)
+    }
+
+    /// `getPendingAccountSetupOnboarding(userId:)` returns the user's account setup onboarding state.
+    func test_getPendingAccountSetupOnboarding() async throws {
+        await subject.addAccount(.fixture(profile: .fixture(userId: "1")))
+
+        var isPending = try await subject.getPendingAccountSetupOnboarding(userId: "1")
+        XCTAssertNil(isPending)
+
+        appSettingsStore.pendingAccountSetupOnboarding["1"] = true
+        isPending = try await subject.getPendingAccountSetupOnboarding(userId: nil)
+        XCTAssertEqual(isPending, true)
+
+        appSettingsStore.pendingAccountSetupOnboarding["1"] = false
+        isPending = try await subject.getPendingAccountSetupOnboarding(userId: nil)
+        XCTAssertEqual(isPending, false)
+
+        isPending = try await subject.getPendingAccountSetupOnboarding(userId: "2")
+        XCTAssertNil(isPending)
+    }
+
+    /// `getPendingAccountSetupOnboarding(userId:)` throws an error if there's no active account.
+    func test_getPendingAccountSetupOnboarding_noAccount() async {
+        await assertAsyncThrows(error: StateServiceError.noActiveAccount) {
+            _ = try await subject.getPendingAccountSetupOnboarding(userId: nil)
+        }
     }
 
     /// `getPendingAppIntentActions` gets the saved pending app intent actions.
@@ -1483,19 +1497,24 @@ class StateServiceTests: BitwardenTestCase { // swiftlint:disable:this type_body
         XCTAssertFalse(isRequired)
     }
 
-    /// `logoutAccount()` clears any account data.
+    /// `logoutAccount()` clears any account data except user's biometric authentication preference.
     func test_logoutAccount_clearAccountData() async throws { // swiftlint:disable:this function_body_length
         let account = Account.fixture(profile: Account.AccountProfile.fixture(userId: "1"))
         await subject.addAccount(account)
-        try await subject.setAccountEncryptionKeys(AccountEncryptionKeys(
-            accountKeys: .fixtureFilled(),
-            encryptedPrivateKey: "PRIVATE_KEY",
-            encryptedUserKey: "USER_KEY",
-        ))
+        try await subject.setAccountCryptographicState(.fixtureV2())
         try await subject.setBiometricAuthenticationEnabled(true, userId: "1")
         try await subject.setDefaultUriMatchType(.never)
         try await subject.setDisableAutoTotpCopy(true)
         try await subject.setPasswordGenerationOptions(PasswordGenerationOptions(length: 30))
+        try await subject.setPendingAccountSetupOnboarding(false, userId: "1")
+        try await subject.setPlanBadgeDismissed(true, userId: "1")
+        try await subject.setPreviousPersonalPremium(true, userId: "1")
+        appSettingsStore.setPlanBadgeDismissed(true, userId: "2")
+        appSettingsStore.setUserKeyId("USER_KEY_ID", userId: "1")
+        appSettingsStore.setV2UpgradeToken(
+            V2UpgradeToken(wrappedUserKey1: "WRAPPED_USER_KEY_1", wrappedUserKey2: "WRAPPED_USER_KEY_2"),
+            userId: "1",
+        )
         try await dataStore.insertPasswordHistory(
             userId: "1",
             passwordHistory: PasswordHistory(password: "PASSWORD", lastUsedDate: Date()),
@@ -1530,13 +1549,16 @@ class StateServiceTests: BitwardenTestCase { // swiftlint:disable:this type_body
 
         try await subject.logoutAccount(userInitiated: true)
 
-        XCTAssertEqual(appSettingsStore.biometricAuthenticationEnabled, [:])
-        XCTAssertEqual(appSettingsStore.accountKeys, [:])
-        XCTAssertEqual(appSettingsStore.encryptedPrivateKeys, [:])
-        XCTAssertEqual(appSettingsStore.encryptedUserKeys, [:])
+        XCTAssertEqual(appSettingsStore.biometricAuthenticationEnabled, ["1": true])
+        XCTAssertEqual(appSettingsStore.accountCryptographicStates, [:])
         XCTAssertEqual(appSettingsStore.defaultUriMatchTypeByUserId, [:])
         XCTAssertEqual(appSettingsStore.disableAutoTotpCopyByUserId, [:])
         XCTAssertEqual(appSettingsStore.passwordGenerationOptions, [:])
+        XCTAssertEqual(appSettingsStore.pendingAccountSetupOnboarding, ["1": false])
+        XCTAssertEqual(appSettingsStore.planBadgeDismissedByUserId, ["1": false, "2": true])
+        XCTAssertEqual(appSettingsStore.previousPersonalPremiumByUserId, [:])
+        XCTAssertEqual(appSettingsStore.userKeyIdByUserId, [:])
+        XCTAssertEqual(appSettingsStore.v2UpgradeTokenByUserId, [:])
         XCTAssertTrue(keychainRepository.clearLocalUserDataKeyStatesCalled)
 
         let context = dataStore.persistentContainer.viewContext
@@ -1558,11 +1580,7 @@ class StateServiceTests: BitwardenTestCase { // swiftlint:disable:this type_body
     func test_logoutAccount_singleAccount() async throws {
         let account = Account.fixture(profile: Account.AccountProfile.fixture(userId: "1"))
         await subject.addAccount(account)
-        try await subject.setAccountEncryptionKeys(AccountEncryptionKeys(
-            accountKeys: .fixture(),
-            encryptedPrivateKey: "PRIVATE_KEY",
-            encryptedUserKey: "USER_KEY",
-        ))
+        try await subject.setAccountCryptographicState(.fixtureV2())
 
         try await subject.logoutAccount(userId: "1", userInitiated: true)
 
@@ -1572,9 +1590,7 @@ class StateServiceTests: BitwardenTestCase { // swiftlint:disable:this type_body
         XCTAssertNil(state.activeUserId)
 
         // Additional user keys are removed.
-        XCTAssertEqual(appSettingsStore.accountKeys, [:])
-        XCTAssertEqual(appSettingsStore.encryptedPrivateKeys, [:])
-        XCTAssertEqual(appSettingsStore.encryptedUserKeys, [:])
+        XCTAssertEqual(appSettingsStore.accountCryptographicStates, [:])
     }
 
     /// `logoutAccount(_:)` removes the account from the account list and updates the active account
@@ -1582,23 +1598,11 @@ class StateServiceTests: BitwardenTestCase { // swiftlint:disable:this type_body
     func test_logoutAccount_multipleAccounts() async throws {
         let firstAccount = Account.fixture(profile: Account.AccountProfile.fixture(userId: "1"))
         await subject.addAccount(firstAccount)
-        try await subject.setAccountEncryptionKeys(AccountEncryptionKeys(
-            accountKeys: .fixture(
-                publicKeyEncryptionKeyPair: .fixture(wrappedPrivateKey: "1:WRAPPED_PRIVATE_KEY"),
-            ),
-            encryptedPrivateKey: "1:PRIVATE_KEY",
-            encryptedUserKey: "1:USER_KEY",
-        ))
+        try await subject.setAccountCryptographicState(.v1(privateKey: "1:PRIVATE_KEY"))
 
         let secondAccount = Account.fixture(profile: Account.AccountProfile.fixture(userId: "2"))
         await subject.addAccount(secondAccount)
-        try await subject.setAccountEncryptionKeys(AccountEncryptionKeys(
-            accountKeys: .fixture(
-                publicKeyEncryptionKeyPair: .fixture(wrappedPrivateKey: "2:WRAPPED_PRIVATE_KEY"),
-            ),
-            encryptedPrivateKey: "2:PRIVATE_KEY",
-            encryptedUserKey: "2:USER_KEY",
-        ))
+        try await subject.setAccountCryptographicState(.v1(privateKey: "2:PRIVATE_KEY"))
 
         try await subject.logoutAccount(userId: "2", userInitiated: true)
 
@@ -1608,11 +1612,7 @@ class StateServiceTests: BitwardenTestCase { // swiftlint:disable:this type_body
         XCTAssertEqual(state.activeUserId, "1")
 
         // Additional user keys are removed.
-        XCTAssertEqual(appSettingsStore.accountKeys, [
-            "1": .fixture(publicKeyEncryptionKeyPair: .fixture(wrappedPrivateKey: "1:WRAPPED_PRIVATE_KEY")),
-        ])
-        XCTAssertEqual(appSettingsStore.encryptedPrivateKeys, ["1": "1:PRIVATE_KEY"])
-        XCTAssertEqual(appSettingsStore.encryptedUserKeys, ["1": "1:USER_KEY"])
+        XCTAssertEqual(appSettingsStore.accountCryptographicStates, ["1": .v1(privateKey: "1:PRIVATE_KEY")])
     }
 
     /// `logoutAccount(_:)` removes an inactive account from the account list and doesn't change
@@ -1620,23 +1620,11 @@ class StateServiceTests: BitwardenTestCase { // swiftlint:disable:this type_body
     func test_logoutAccount_inactiveAccount() async throws {
         let firstAccount = Account.fixture(profile: Account.AccountProfile.fixture(userId: "1"))
         await subject.addAccount(firstAccount)
-        try await subject.setAccountEncryptionKeys(AccountEncryptionKeys(
-            accountKeys: .fixture(
-                publicKeyEncryptionKeyPair: .fixture(wrappedPrivateKey: "1:WRAPPED_PRIVATE_KEY"),
-            ),
-            encryptedPrivateKey: "1:PRIVATE_KEY",
-            encryptedUserKey: "1:USER_KEY",
-        ))
+        try await subject.setAccountCryptographicState(.v1(privateKey: "1:PRIVATE_KEY"))
 
         let secondAccount = Account.fixture(profile: Account.AccountProfile.fixture(userId: "2"))
         await subject.addAccount(secondAccount)
-        try await subject.setAccountEncryptionKeys(AccountEncryptionKeys(
-            accountKeys: .fixture(
-                publicKeyEncryptionKeyPair: .fixture(wrappedPrivateKey: "2:WRAPPED_PRIVATE_KEY"),
-            ),
-            encryptedPrivateKey: "2:PRIVATE_KEY",
-            encryptedUserKey: "2:USER_KEY",
-        ))
+        try await subject.setAccountCryptographicState(.v1(privateKey: "2:PRIVATE_KEY"))
 
         try await subject.logoutAccount(userId: "1", userInitiated: true)
 
@@ -1646,32 +1634,109 @@ class StateServiceTests: BitwardenTestCase { // swiftlint:disable:this type_body
         XCTAssertEqual(state.activeUserId, "2")
 
         // Additional user keys are removed.
-        XCTAssertEqual(appSettingsStore.accountKeys, [
-            "2": .fixture(publicKeyEncryptionKeyPair: .fixture(wrappedPrivateKey: "2:WRAPPED_PRIVATE_KEY")),
-        ])
-        XCTAssertEqual(appSettingsStore.encryptedPrivateKeys, ["2": "2:PRIVATE_KEY"])
-        XCTAssertEqual(appSettingsStore.encryptedUserKeys, ["2": "2:USER_KEY"])
+        XCTAssertEqual(appSettingsStore.accountCryptographicStates, ["2": .v1(privateKey: "2:PRIVATE_KEY")])
     }
 
     /// `logoutAccount(_:)` removes all account data, but leaves the account if the logout wasn't user initiated.
     func test_logoutAccount_timeout() async throws {
         let account = Account.fixture(profile: .fixture(userId: "1"))
         await subject.addAccount(account)
-        try await subject.setAccountEncryptionKeys(AccountEncryptionKeys(
-            accountKeys: .fixture(
-                publicKeyEncryptionKeyPair: .fixture(wrappedPrivateKey: "1:WRAPPED_PRIVATE_KEY"),
-            ),
-            encryptedPrivateKey: "1:PRIVATE_KEY",
-            encryptedUserKey: "1:USER_KEY",
-        ))
+        try await subject.setAccountCryptographicState(.v1(privateKey: "1:PRIVATE_KEY"))
+        try await subject.setPendingAccountSetupOnboarding(false, userId: "1")
+        try await subject.setPlanBadgeDismissed(true, userId: "1")
+        try await subject.setPreviousPersonalPremium(true, userId: "1")
+        appSettingsStore.setPlanBadgeDismissed(true, userId: "2")
 
         try await subject.logoutAccount(userInitiated: false)
 
-        XCTAssertNil(appSettingsStore.accountKeys["1"])
-        XCTAssertNil(appSettingsStore.encryptedPrivateKeys["1"])
-        XCTAssertNil(appSettingsStore.encryptedUserKeys["1"])
+        XCTAssertNil(appSettingsStore.accountCryptographicStates["1"])
+        XCTAssertEqual(appSettingsStore.pendingAccountSetupOnboarding["1"], false)
+        XCTAssertEqual(appSettingsStore.planBadgeDismissedByUserId, ["1": true, "2": true])
+        XCTAssertEqual(appSettingsStore.previousPersonalPremiumByUserId, ["1": true])
         XCTAssertEqual(appSettingsStore.state?.accounts, ["1": account])
         XCTAssertEqual(appSettingsStore.state?.activeUserId, "1")
+    }
+
+    /// `logoutAccount(userInitiated:)` for a hard (user-initiated) logout clears the organization user
+    /// notification banner dismissal regardless of the `showAfterEveryLogin` setting.
+    func test_logoutAccount_organizationUserNotificationBannerDismissal_hardLogout() async throws {
+        let account = Account.fixture(profile: .fixture(userId: "1"))
+        await subject.addAccount(account)
+        appSettingsStore.setOrganizationUserNotificationBannerDismissal(
+            .fixture(showAfterEveryLogin: false),
+            userId: "1",
+        )
+
+        try await subject.logoutAccount(userInitiated: true)
+
+        XCTAssertNil(appSettingsStore.organizationUserNotificationBannerDismissals["1"])
+    }
+
+    /// `logoutAccount(userInitiated:)` for a soft logout clears the organization user notification banner
+    /// dismissal only when the banner is configured to show after every login; otherwise it is retained.
+    func test_logoutAccount_organizationUserNotificationBannerDismissal_softLogout() async throws {
+        let account = Account.fixture(profile: .fixture(userId: "1"))
+        await subject.addAccount(account)
+
+        // Retained when not configured to show after every login.
+        appSettingsStore.setOrganizationUserNotificationBannerDismissal(
+            .fixture(showAfterEveryLogin: false),
+            userId: "1",
+        )
+        try await subject.logoutAccount(userInitiated: false)
+        XCTAssertEqual(
+            appSettingsStore.organizationUserNotificationBannerDismissals["1"],
+            .fixture(showAfterEveryLogin: false),
+        )
+
+        // Cleared when configured to show after every login.
+        appSettingsStore.setOrganizationUserNotificationBannerDismissal(
+            .fixture(showAfterEveryLogin: true),
+            userId: "1",
+        )
+        try await subject.logoutAccount(userInitiated: false)
+        XCTAssertNil(appSettingsStore.organizationUserNotificationBannerDismissals["1"])
+    }
+
+    /// `markAccountSetupOnboardingPendingForActiveAccount()` marks account setup onboarding as
+    /// pending for the active account without affecting other accounts.
+    func test_markAccountSetupOnboardingPendingForActiveAccount() async throws {
+        await subject.addAccount(.fixture(profile: .fixture(userId: "1")))
+        appSettingsStore.pendingAccountSetupOnboarding = ["1": false, "2": false]
+
+        try await subject.markAccountSetupOnboardingPendingForActiveAccount()
+
+        XCTAssertEqual(appSettingsStore.pendingAccountSetupOnboarding, ["1": true, "2": false])
+    }
+
+    /// `markAccountSetupOnboardingPendingForActiveAccount()` throws an error if there's no active
+    /// account.
+    func test_markAccountSetupOnboardingPendingForActiveAccount_noAccount() async {
+        await assertAsyncThrows(error: StateServiceError.noActiveAccount) {
+            try await subject.markAccountSetupOnboardingPendingForActiveAccount()
+        }
+    }
+
+    /// `resetPremiumTrialNoticesForActiveAccount()` resets the reverse Premium trial notices for
+    /// the active account without affecting other accounts.
+    func test_resetPremiumTrialNoticesForActiveAccount() async throws {
+        await subject.addAccount(.fixture(profile: .fixture(userId: "1")))
+        appSettingsStore.premiumTrialEndAcknowledgedByUserId = ["1": true, "2": true]
+        appSettingsStore.premiumTrialLastDayAlertShownByUserId = ["1": true, "2": true]
+        appSettingsStore.premiumTrialWelcomeShownByUserId = ["1": true, "2": true]
+
+        try await subject.resetPremiumTrialNoticesForActiveAccount()
+
+        XCTAssertEqual(appSettingsStore.premiumTrialEndAcknowledgedByUserId, ["1": false, "2": true])
+        XCTAssertEqual(appSettingsStore.premiumTrialLastDayAlertShownByUserId, ["1": false, "2": true])
+        XCTAssertEqual(appSettingsStore.premiumTrialWelcomeShownByUserId, ["1": false, "2": true])
+    }
+
+    /// `resetPremiumTrialNoticesForActiveAccount()` throws an error if there's no active account.
+    func test_resetPremiumTrialNoticesForActiveAccount_noAccount() async {
+        await assertAsyncThrows(error: StateServiceError.noActiveAccount) {
+            try await subject.resetPremiumTrialNoticesForActiveAccount()
+        }
     }
 
     /// `pendingAppIntentActionsPublisher()` returns a publisher for the pending App Intent actions.
@@ -1816,45 +1881,19 @@ class StateServiceTests: BitwardenTestCase { // swiftlint:disable:this type_body
         }
     }
 
-    /// `setAccountEncryptionKeys(_:userId:)` sets the encryption keys for the user account.
-    func test_setAccountEncryptionKeys() async throws {
+    /// `setAccountCryptographicState(_:userId:)` sets the cryptographic state for the user account.
+    func test_setAccountCryptographicState() async throws {
         await subject.addAccount(.fixture(profile: .fixture(userId: "1")))
         await subject.addAccount(.fixture(profile: .fixture(userId: "2")))
 
-        let encryptionKeys = AccountEncryptionKeys(
-            accountKeys: .fixture(
-                publicKeyEncryptionKeyPair: .fixture(wrappedPrivateKey: "1:WRAPPED_PRIVATE_KEY"),
-            ),
-            encryptedPrivateKey: "1:PRIVATE_KEY",
-            encryptedUserKey: "1:USER_KEY",
-        )
-        try await subject.setAccountEncryptionKeys(encryptionKeys, userId: "1")
+        try await subject.setAccountCryptographicState(.v1(privateKey: "1:PRIVATE_KEY"), userId: "1")
+        try await subject.setAccountCryptographicState(.v1(privateKey: "2:PRIVATE_KEY"))
 
-        let otherEncryptionKeys = AccountEncryptionKeys(
-            accountKeys: .fixture(
-                publicKeyEncryptionKeyPair: .fixture(wrappedPrivateKey: "2:WRAPPED_PRIVATE_KEY"),
-            ),
-            encryptedPrivateKey: "2:PRIVATE_KEY",
-            encryptedUserKey: "2:USER_KEY",
-        )
-        try await subject.setAccountEncryptionKeys(otherEncryptionKeys)
-
-        XCTAssertEqual(appSettingsStore.accountKeys, [
-            "1": .fixture(publicKeyEncryptionKeyPair: .fixture(wrappedPrivateKey: "1:WRAPPED_PRIVATE_KEY")),
-            "2": .fixture(publicKeyEncryptionKeyPair: .fixture(wrappedPrivateKey: "2:WRAPPED_PRIVATE_KEY")),
-        ])
         XCTAssertEqual(
-            appSettingsStore.encryptedPrivateKeys,
+            appSettingsStore.accountCryptographicStates,
             [
-                "1": "1:PRIVATE_KEY",
-                "2": "2:PRIVATE_KEY",
-            ],
-        )
-        XCTAssertEqual(
-            appSettingsStore.encryptedUserKeys,
-            [
-                "1": "1:USER_KEY",
-                "2": "2:USER_KEY",
+                "1": .v1(privateKey: "1:PRIVATE_KEY"),
+                "2": .v1(privateKey: "2:PRIVATE_KEY"),
             ],
         )
     }
@@ -1933,23 +1972,6 @@ class StateServiceTests: BitwardenTestCase { // swiftlint:disable:this type_body
         XCTAssertFalse(appSettingsStore.archiveOnboardingShown)
     }
 
-    /// `setPremiumUpgradeBannerDismissed(_:)` sets whether the premium upgrade banner has been dismissed.
-    func test_setPremiumUpgradeBannerDismissed() async throws {
-        await subject.addAccount(.fixture())
-        try await subject.setPremiumUpgradeBannerDismissed(true, userId: nil)
-        XCTAssertTrue(appSettingsStore.premiumUpgradeBannerDismissedByUserId["1"] ?? false)
-
-        try await subject.setPremiumUpgradeBannerDismissed(false, userId: nil)
-        XCTAssertFalse(appSettingsStore.premiumUpgradeBannerDismissedByUserId["1"] ?? true)
-    }
-
-    /// `setPremiumUpgradeBannerDismissed(_:userId:)` throws errors if no user exists.
-    func test_setPremiumUpgradeBannerDismissed_error() async throws {
-        await assertAsyncThrows(error: StateServiceError.noActiveAccount) {
-            try await subject.setPremiumUpgradeBannerDismissed(true, userId: nil)
-        }
-    }
-
     /// `setBiometricAuthenticationEnabled(isEnabled:)` sets biometric unlock preference for the default user.
     func test_setBiometricAuthenticationEnabled_default() async throws {
         await subject.addAccount(.fixture())
@@ -1983,6 +2005,15 @@ class StateServiceTests: BitwardenTestCase { // swiftlint:disable:this type_body
 
         try await subject.setClearClipboardValue(.thirtySeconds)
         XCTAssertEqual(appSettingsStore.clearClipboardValues["1"], .thirtySeconds)
+    }
+
+    /// `setCollapsedVaultListSectionIds(_:)` sets the collapsed vault list section IDs for the
+    /// active account.
+    func test_setCollapsedVaultListSectionIds() async throws {
+        await subject.addAccount(.fixture())
+
+        try await subject.setCollapsedVaultListSectionIds(["1", "2"])
+        XCTAssertEqual(appSettingsStore.collapsedVaultListSectionIdsByUserId["1"], ["1", "2"])
     }
 
     /// `setConnectToWatch(_:userId:)` sets the connect to watch value for a user.
@@ -2035,6 +2066,15 @@ class StateServiceTests: BitwardenTestCase { // swiftlint:disable:this type_body
         XCTAssertEqual(appSettingsStore.lastSyncTimeByUserId["1"], date2)
     }
 
+    /// `setAutofillActionCardOptedOut(_:)` stores the value in the app settings store.
+    func test_setAutofillActionCardOptedOut() async {
+        await subject.setAutofillActionCardOptedOut(true)
+        XCTAssertTrue(appSettingsStore.autofillActionCardOptedOutValue)
+
+        await subject.setAutofillActionCardOptedOut(false)
+        XCTAssertFalse(appSettingsStore.autofillActionCardOptedOutValue)
+    }
+
     /// `setLastRequestToTurnOnCredentialProvider(_:)` stores the date in the app settings store.
     func test_setLastRequestToTurnOnCredentialProvider() async {
         let date = Date(year: 2024, month: 6, day: 15)
@@ -2054,6 +2094,17 @@ class StateServiceTests: BitwardenTestCase { // swiftlint:disable:this type_body
 
         try await subject.setDefaultUriMatchType(.regularExpression, userId: "1")
         XCTAssertEqual(appSettingsStore.defaultUriMatchTypeByUserId["1"], .regularExpression)
+    }
+
+    /// `setFillAssistEnabled(_:userId:)` sets the Fill Assist enabled value for a user.
+    func test_setFillAssistEnabled() async throws {
+        await subject.addAccount(.fixture(profile: .fixture(userId: "1")))
+
+        try await subject.setFillAssistEnabled(true, userId: "1")
+        XCTAssertEqual(appSettingsStore.fillAssistEnabledByUserId["1"], true)
+
+        try await subject.setFillAssistEnabled(false, userId: "1")
+        XCTAssertEqual(appSettingsStore.fillAssistEnabledByUserId["1"], false)
     }
 
     /// `setDisableAutoTotpCopy(_:userId:)` sets the disable auto-copy TOTP value for a user.
@@ -2197,13 +2248,7 @@ class StateServiceTests: BitwardenTestCase { // swiftlint:disable:this type_body
     /// `setAccountMasterPasswordUnlock(_:)` throws an error if there's no active account.
     func test_setAccountMasterPasswordUnlock_noActiveAccount() async throws {
         await assertAsyncThrows(error: StateServiceError.noActiveAccount) {
-            try await subject.setAccountMasterPasswordUnlock(
-                MasterPasswordUnlockResponseModel(
-                    kdf: KdfConfig(kdfType: .pbkdf2sha256, iterations: Constants.pbkdf2Iterations),
-                    masterKeyEncryptedUserKey: "MASTER_KEY_ENCRYPTED_USER_KEY",
-                    salt: "SALT",
-                ),
-            )
+            try await subject.setAccountMasterPasswordUnlock(.fixture())
         }
     }
 
@@ -2403,7 +2448,7 @@ class StateServiceTests: BitwardenTestCase { // swiftlint:disable:this type_body
             "k2": UserKeyData(wrappedKey: "key2"),
             "k3": UserKeyData(wrappedKey: "key3"),
         ]
-        keychainRepository.mutateLocalUserDataKeyStatesClosure = { [keychainRepository] userId, transform in
+        keychainRepository.mutateLocalUserDataKeyStatesClosure = { [keychainRepository] _, transform in
             var states = keychainRepository?.getLocalUserDataKeyStatesReturnValue ?? [:]
             transform(&states)
             keychainRepository?.getLocalUserDataKeyStatesReturnValue = states.nilIfEmpty
@@ -2411,7 +2456,7 @@ class StateServiceTests: BitwardenTestCase { // swiftlint:disable:this type_body
         try await subject.removeBulkLocalUserDataKeyStates(keys: ["k1", "k2"], userId: "1")
         XCTAssertEqual(
             keychainRepository.getLocalUserDataKeyStatesReturnValue,
-            ["k3": UserKeyData(wrappedKey: "key3")]
+            ["k3": UserKeyData(wrappedKey: "key3")],
         )
     }
 
@@ -2468,6 +2513,21 @@ class StateServiceTests: BitwardenTestCase { // swiftlint:disable:this type_body
         XCTAssertEqual(appSettingsStore.notificationsLastRegistrationDates["1"], Date(year: 2024, month: 1, day: 1))
     }
 
+    /// `setOrganizationUserNotificationBannerDismissal(_:)` sets the dismissal record for the active account.
+    func test_setOrganizationUserNotificationBannerDismissal() async throws {
+        await subject.addAccount(.fixture(profile: .fixture(userId: "1")))
+
+        let dismissal = OrganizationUserNotificationBannerDismissal.fixture(
+            revisionDate: Date(year: 2024, month: 6, day: 1),
+            showAfterEveryLogin: false,
+        )
+        try await subject.setOrganizationUserNotificationBannerDismissal(dismissal)
+        XCTAssertEqual(appSettingsStore.organizationUserNotificationBannerDismissals["1"], dismissal)
+
+        try await subject.setOrganizationUserNotificationBannerDismissal(nil)
+        XCTAssertNil(appSettingsStore.organizationUserNotificationBannerDismissals["1"])
+    }
+
     /// `setPasswordGenerationOptions` sets the password generation options for an account.
     func test_setPasswordGenerationOptions() async throws {
         let options1 = PasswordGenerationOptions(length: 30)
@@ -2479,6 +2539,22 @@ class StateServiceTests: BitwardenTestCase { // swiftlint:disable:this type_body
 
         XCTAssertEqual(appSettingsStore.passwordGenerationOptions["1"], options1)
         XCTAssertEqual(appSettingsStore.passwordGenerationOptions["2"], options2)
+    }
+
+    /// `setPendingAccountSetupOnboarding(_:userId:)` sets and removes the user's account setup
+    /// onboarding state.
+    func test_setPendingAccountSetupOnboarding() async throws {
+        await subject.addAccount(.fixture(profile: .fixture(userId: "1")))
+
+        try await subject.setPendingAccountSetupOnboarding(true, userId: nil)
+        try await subject.setPendingAccountSetupOnboarding(true, userId: "2")
+        XCTAssertEqual(appSettingsStore.pendingAccountSetupOnboarding, ["1": true, "2": true])
+
+        try await subject.setPendingAccountSetupOnboarding(false, userId: "2")
+        XCTAssertEqual(appSettingsStore.pendingAccountSetupOnboarding, ["1": true, "2": false])
+
+        try await subject.setPendingAccountSetupOnboarding(nil, userId: "1")
+        XCTAssertEqual(appSettingsStore.pendingAccountSetupOnboarding, ["2": false])
     }
 
     /// `setPendingAppIntentActions(actions:)` sets the pending app intent actions.
@@ -2608,6 +2684,59 @@ class StateServiceTests: BitwardenTestCase { // swiftlint:disable:this type_body
         )
         try await subject.setServerConfig(model)
         XCTAssertEqual(appSettingsStore.serverConfig["1"], model)
+    }
+
+    /// `setServerConfig(_:userId:)` updates the account's `fillAssistRulesUrl` when the server config
+    /// contains a `fillAssistRules` URL.
+    func test_setServerConfig_updatesFillAssistRulesUrl() async throws {
+        await subject.addAccount(.fixture())
+        let model = ServerConfig(
+            date: Date(timeIntervalSince1970: 100),
+            responseModel: ConfigResponseModel(
+                communication: nil,
+                environment: EnvironmentServerConfigResponseModel(
+                    api: nil,
+                    cloudRegion: nil,
+                    fillAssistRules: "https://custom.example.com/fill-assist",
+                    identity: nil,
+                    notifications: nil,
+                    sso: nil,
+                    vault: nil,
+                ),
+                featureStates: [:],
+                gitHash: nil,
+                server: nil,
+                version: "2025.1.0",
+            ),
+        )
+        try await subject.setServerConfig(model)
+
+        let urls = try await subject.getEnvironmentURLs()
+        XCTAssertEqual(urls?.fillAssistRulesUrl, URL(string: "https://custom.example.com/fill-assist"))
+    }
+
+    /// `setServerConfig(_:userId:)` does not modify `fillAssistRulesUrl` when the server config has no
+    /// `fillAssistRules` URL.
+    func test_setServerConfig_noFillAssistRules_doesNotModifyEnvironmentURLs() async throws {
+        let existingUrls = EnvironmentURLData(base: .example)
+        let account = Account.fixture(settings: .fixture(environmentURLs: existingUrls))
+        await subject.addAccount(account)
+        let model = ServerConfig(
+            date: Date(timeIntervalSince1970: 100),
+            responseModel: ConfigResponseModel(
+                communication: nil,
+                environment: nil,
+                featureStates: [:],
+                gitHash: nil,
+                server: nil,
+                version: "2025.1.0",
+            ),
+        )
+        try await subject.setServerConfig(model)
+
+        let urls = try await subject.getEnvironmentURLs()
+        XCTAssertEqual(urls?.base, .example)
+        XCTAssertNil(urls?.fillAssistRulesUrl)
     }
 
     /// `setShouldTrustDevice` saves the should trust device value.
@@ -2775,33 +2904,6 @@ class StateServiceTests: BitwardenTestCase { // swiftlint:disable:this type_body
         XCTAssertEqual(appSettingsStore.usesKeyConnector["1"], true)
     }
 
-    /// `shouldDoArchiveOnboarding()` returns `true` when active account is premium
-    /// and the archive onboarding has not been shown yet.
-    func test_shouldDoArchiveOnboarding_true() async {
-        await subject.addAccount(.fixture(profile: .fixture(hasPremiumPersonally: true)))
-        appSettingsStore.archiveOnboardingShown = false
-        let shouldDoArchiveOnboarding = await subject.shouldDoArchiveOnboarding()
-        XCTAssertTrue(shouldDoArchiveOnboarding)
-    }
-
-    /// `shouldDoArchiveOnboarding()` returns `false` when active account is premium
-    /// and the archive onboarding has already been shown.
-    func test_shouldDoArchiveOnboarding_onboardingAlreadyShown() async {
-        await subject.addAccount(.fixture(profile: .fixture(hasPremiumPersonally: true)))
-        appSettingsStore.archiveOnboardingShown = true
-        let shouldDoArchiveOnboarding = await subject.shouldDoArchiveOnboarding()
-        XCTAssertFalse(shouldDoArchiveOnboarding)
-    }
-
-    /// `shouldDoArchiveOnboarding()` returns `false` when active account is not premium
-    /// and the archive onboarding has not been shown yet.
-    func test_shouldDoArchiveOnboarding_noPremium() async {
-        await subject.addAccount(.fixture(profile: .fixture(hasPremiumPersonally: false)))
-        appSettingsStore.archiveOnboardingShown = false
-        let shouldDoArchiveOnboarding = await subject.shouldDoArchiveOnboarding()
-        XCTAssertFalse(shouldDoArchiveOnboarding)
-    }
-
     /// `syncToAuthenticatorPublisher()` returns a publisher for the user's sync to authenticator settings.
     func test_syncToAuthenticatorPublisher() async throws {
         await subject.addAccount(.fixture(profile: .fixture(userId: "1")))
@@ -2886,7 +2988,8 @@ class StateServiceTests: BitwardenTestCase { // swiftlint:disable:this type_body
         XCTAssertEqual(publishedValues, [true, false])
     }
 
-    /// `updateProfile(from:userId:)` updates the user's profile from the profile response.
+    /// `updateProfile(from:userId:)` updates the user's profile from the
+    /// profile response.
     func test_updateProfile() async throws {
         await subject.addAccount(
             .fixture(
@@ -2912,6 +3015,7 @@ class StateServiceTests: BitwardenTestCase { // swiftlint:disable:this type_body
                 emailVerified: true,
                 name: "Other",
                 premium: true,
+                premiumTrialEndDate: Date(year: 2025, month: 1, day: 24),
                 securityStamp: "new stamp",
                 twoFactorEnabled: true,
             ),
@@ -2929,6 +3033,7 @@ class StateServiceTests: BitwardenTestCase { // swiftlint:disable:this type_body
                     emailVerified: true,
                     hasPremiumPersonally: true,
                     name: "Other",
+                    premiumTrialEndDate: Date(year: 2025, month: 1, day: 24),
                     stamp: "new stamp",
                     twoFactorEnabled: true,
                     userId: "1",

@@ -37,6 +37,21 @@ extension Account {
         )
     }
 
+    static func fixtureWithMasterPasswordUnlock(
+        masterPasswordUnlock: MasterPasswordUnlockResponseModel = .fixture(),
+    ) -> Account {
+        Account.fixture(
+            profile: Account.AccountProfile.fixture(
+                userDecryptionOptions: UserDecryptionOptions(
+                    hasMasterPassword: true,
+                    masterPasswordUnlock: masterPasswordUnlock,
+                    keyConnectorOption: nil,
+                    trustedDeviceOption: nil,
+                ),
+            ),
+        )
+    }
+
     static func fixtureWithTDE() -> Account {
         Account.fixture(
             profile: Account.AccountProfile.fixture(
@@ -94,6 +109,7 @@ extension Account.AccountProfile {
         kdfType: KdfType? = .pbkdf2sha256,
         name: String? = nil,
         orgIdentifier: String? = nil,
+        premiumTrialEndDate: Date? = nil,
         stamp: String? = "stamp",
         twoFactorEnabled: Bool? = nil,
         userDecryptionOptions: UserDecryptionOptions? = nil,
@@ -112,6 +128,7 @@ extension Account.AccountProfile {
             kdfType: kdfType,
             name: name,
             orgIdentifier: orgIdentifier,
+            premiumTrialEndDate: premiumTrialEndDate,
             stamp: stamp,
             twoFactorEnabled: twoFactorEnabled,
             userDecryptionOptions: userDecryptionOptions,

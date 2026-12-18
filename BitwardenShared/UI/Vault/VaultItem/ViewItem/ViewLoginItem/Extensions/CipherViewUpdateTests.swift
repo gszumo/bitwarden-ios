@@ -1,3 +1,4 @@
+import BitwardenKit
 import BitwardenKitMocks
 import BitwardenSdk
 import XCTest
@@ -63,6 +64,197 @@ final class CipherViewUpdateTests: BitwardenTestCase { // swiftlint:disable:this
 
         let loginItemState = cipherView.loginItemState(excludeFido2Credentials: true, showTOTP: false)
         XCTAssertTrue(loginItemState.fido2Credentials.isEmpty)
+    }
+
+    /// `driversLicenseItemState()` returns the driver's license item state from the cipher view,
+    /// reading every field.
+    func test_driversLicenseItemState() { // swiftlint:disable:this function_body_length
+        let cipherView = CipherView.fixture(type: .driversLicense)
+        let withLicense = CipherView(
+            id: cipherView.id,
+            organizationId: cipherView.organizationId,
+            folderId: cipherView.folderId,
+            collectionIds: cipherView.collectionIds,
+            key: cipherView.key,
+            name: cipherView.name,
+            notes: cipherView.notes,
+            type: .driversLicense,
+            login: nil,
+            identity: nil,
+            card: nil,
+            secureNote: nil,
+            sshKey: nil,
+            bankAccount: nil,
+            driversLicense: DriversLicenseView(
+                firstName: "Bit",
+                middleName: "W",
+                lastName: "Warden",
+                dateOfBirth: Date(year: 1989, month: 8, day: 1),
+                licenseNumber: "D1234567",
+                issuingCountry: "United States",
+                issuingState: "California",
+                issueDate: Date(year: 2019, month: 8, day: 1),
+                expirationDate: Date(year: 2029, month: 8, day: 1),
+                issuingAuthority: "DMV",
+                licenseClass: "C",
+            ),
+            passport: nil,
+            favorite: cipherView.favorite,
+            reprompt: cipherView.reprompt,
+            organizationUseTotp: cipherView.organizationUseTotp,
+            edit: cipherView.edit,
+            permissions: cipherView.permissions,
+            viewPassword: cipherView.viewPassword,
+            localData: cipherView.localData,
+            attachments: cipherView.attachments,
+            attachmentDecryptionFailures: nil,
+            fields: cipherView.fields,
+            passwordHistory: cipherView.passwordHistory,
+            creationDate: cipherView.creationDate,
+            deletedDate: cipherView.deletedDate,
+            revisionDate: cipherView.revisionDate,
+            archivedDate: cipherView.archivedDate,
+            partial: false,
+        )
+
+        let state = withLicense.driversLicenseItemState()
+        XCTAssertEqual(state.firstName, "Bit")
+        XCTAssertEqual(state.middleName, "W")
+        XCTAssertEqual(state.lastName, "Warden")
+        XCTAssertEqual(state.dateOfBirth, Date(year: 1989, month: 8, day: 1))
+        XCTAssertEqual(state.licenseNumber, "D1234567")
+        XCTAssertEqual(state.issuingCountry, "United States")
+        XCTAssertEqual(state.issuingState, "California")
+        XCTAssertEqual(state.issueDate, Date(year: 2019, month: 8, day: 1))
+        XCTAssertEqual(state.expirationDate, Date(year: 2029, month: 8, day: 1))
+        XCTAssertEqual(state.issuingAuthority, "DMV")
+        XCTAssertEqual(state.licenseClass, "C")
+    }
+
+    /// `driversLicenseItemState()` returns an empty state when there's no `driversLicense` in the cipher view.
+    func test_driversLicenseItemState_nil() {
+        let cipherView = CipherView.fixture()
+        let state = cipherView.driversLicenseItemState()
+        XCTAssertEqual(state, DriversLicenseItemState())
+    }
+
+    /// `updatedView(with:)` round-trips a driver's license, preserving all 11 fields.
+    func test_update_driversLicense_edits_succeeds() {
+        cipherItemState.type = .driversLicense
+        var expectedLicenseState = DriversLicenseItemState()
+        expectedLicenseState.firstName = "Bit"
+        expectedLicenseState.middleName = "W"
+        expectedLicenseState.lastName = "Warden"
+        expectedLicenseState.dateOfBirth = Date(year: 1989, month: 8, day: 1)
+        expectedLicenseState.licenseNumber = "D1234567"
+        expectedLicenseState.issuingCountry = "United States"
+        expectedLicenseState.issuingState = "California"
+        expectedLicenseState.issueDate = Date(year: 2019, month: 8, day: 1)
+        expectedLicenseState.expirationDate = Date(year: 2029, month: 8, day: 1)
+        expectedLicenseState.issuingAuthority = "DMV"
+        expectedLicenseState.licenseClass = "C"
+        cipherItemState.driversLicenseItemState = expectedLicenseState
+
+        let comparison = subject.updatedView(with: cipherItemState)
+        XCTAssertEqual(comparison.type, .driversLicense)
+        XCTAssertNil(comparison.login)
+        XCTAssertNil(comparison.card)
+        XCTAssertNil(comparison.identity)
+
+        XCTAssertEqual(comparison.driversLicenseItemState(), expectedLicenseState)
+        XCTAssertEqual(comparison.driversLicense?.dateOfBirth, Date(year: 1989, month: 8, day: 1))
+        XCTAssertEqual(comparison.driversLicense?.issueDate, Date(year: 2019, month: 8, day: 1))
+        XCTAssertEqual(comparison.driversLicense?.expirationDate, Date(year: 2029, month: 8, day: 1))
+    }
+
+    /// `bankAccountItemState()` returns the bank account item state from the cipher view, reading
+    /// every field.
+    func test_bankAccountItemState() {
+        let cipherView = CipherView.fixture(
+            bankAccount: BankAccountView(
+                bankName: "Bank of America",
+                nameOnAccount: "Personal Checking",
+                accountType: "checking",
+                accountNumber: "1234567890123456",
+                routingNumber: "1234567890",
+                branchNumber: "100",
+                pin: "1234",
+                swiftCode: "123234",
+                iban: "23423434543",
+                bankContactPhone: "123-456-7890",
+            ),
+            type: .bankAccount,
+        )
+
+        let state = cipherView.bankAccountItemState()
+        XCTAssertEqual(state.bankName, "Bank of America")
+        XCTAssertEqual(state.nameOnAccount, "Personal Checking")
+        XCTAssertEqual(state.accountType, .custom(.checking))
+        XCTAssertEqual(state.accountNumber, "1234567890123456")
+        XCTAssertEqual(state.routingNumber, "1234567890")
+        XCTAssertEqual(state.branchNumber, "100")
+        XCTAssertEqual(state.pin, "1234")
+        XCTAssertEqual(state.swiftCode, "123234")
+        XCTAssertEqual(state.iban, "23423434543")
+        XCTAssertEqual(state.bankContactPhone, "123-456-7890")
+    }
+
+    /// `bankAccountItemState()` returns an empty state when there's no `bankAccount` in the cipher view.
+    func test_bankAccountItemState_nil() {
+        let cipherView = CipherView.fixture()
+        let state = cipherView.bankAccountItemState()
+        XCTAssertEqual(state, BankAccountItemState())
+    }
+
+    /// `bankAccountItemState()` maps an unrecognized account type to `.default` while still
+    /// reading the remaining fields.
+    func test_bankAccountItemState_unknownAccountType() {
+        let cipherView = CipherView.fixture(
+            bankAccount: BankAccountView(
+                bankName: "Bank of America",
+                nameOnAccount: nil,
+                accountType: "not-a-real-type",
+                accountNumber: nil,
+                routingNumber: nil,
+                branchNumber: nil,
+                pin: nil,
+                swiftCode: nil,
+                iban: nil,
+                bankContactPhone: nil,
+            ),
+            type: .bankAccount,
+        )
+
+        let state = cipherView.bankAccountItemState()
+        XCTAssertEqual(state.accountType, .default)
+        XCTAssertEqual(state.bankName, "Bank of America")
+    }
+
+    /// `updatedView(with:)` round-trips a bank account, preserving all 10 fields.
+    func test_update_bankAccount_edits_succeeds() {
+        cipherItemState.type = .bankAccount
+        var expectedBankAccountState = BankAccountItemState()
+        expectedBankAccountState.bankName = "Bank of America"
+        expectedBankAccountState.nameOnAccount = "Personal Checking"
+        expectedBankAccountState.accountType = .custom(.checking)
+        expectedBankAccountState.accountNumber = "1234567890123456"
+        expectedBankAccountState.routingNumber = "1234567890"
+        expectedBankAccountState.branchNumber = "100"
+        expectedBankAccountState.pin = "1234"
+        expectedBankAccountState.swiftCode = "123234"
+        expectedBankAccountState.iban = "23423434543"
+        expectedBankAccountState.bankContactPhone = "123-456-7890"
+        cipherItemState.bankAccountItemState = expectedBankAccountState
+
+        let comparison = subject.updatedView(with: cipherItemState)
+        XCTAssertEqual(comparison.type, .bankAccount)
+        XCTAssertNil(comparison.login)
+        XCTAssertNil(comparison.card)
+        XCTAssertNil(comparison.identity)
+
+        XCTAssertEqual(comparison.bankAccountItemState(), expectedBankAccountState)
+        XCTAssertEqual(comparison.bankAccount?.accountType, "checking")
+        XCTAssertEqual(comparison.bankAccount?.accountNumber, "1234567890123456")
     }
 
     /// `sshKeyItemState()` returns the correct SSH key item state based on the CIpherView.
@@ -284,8 +476,10 @@ final class CipherViewUpdateTests: BitwardenTestCase { // swiftlint:disable:this
         XCTAssertEqual(subject, comparison)
     }
 
-    /// Tests that the update succeeds with new properties.
+    /// Tests that the update succeeds with new properties and leaves the existing password history
+    /// (including its order) unchanged when no new history entries are added.
     func test_update_login_noEdits_succeeds() throws {
+        subject = CipherView.loginFixture(passwordHistory: passwordHistoryFixture())
         let editState = try XCTUnwrap(
             CipherItemState(
                 existing: subject,
@@ -348,13 +542,13 @@ final class CipherViewUpdateTests: BitwardenTestCase { // swiftlint:disable:this
         let comparison = subject.updatedView(with: cipherItemState)
         let newPasswordHistory = comparison.passwordHistory
 
-        XCTAssertEqual(newPasswordHistory?.last?.password, "Old password")
+        XCTAssertEqual(newPasswordHistory?.first?.password, "Old password")
 
         cipherItemState.loginState.password = "Extra newer password"
         let secondComparison = comparison.updatedView(with: cipherItemState)
         let newerPasswordHistory = secondComparison.passwordHistory
 
-        XCTAssertEqual(newerPasswordHistory?.last?.password, "New password")
+        XCTAssertEqual(newerPasswordHistory?.first?.password, "New password")
     }
 
     /// Tests that the update succeeds when a hidden field change modifies the password history.
@@ -374,7 +568,7 @@ final class CipherViewUpdateTests: BitwardenTestCase { // swiftlint:disable:this
         let comparison = subject.updatedView(with: cipherItemState)
         let newPasswordHistory = comparison.passwordHistory
 
-        XCTAssertEqual(newPasswordHistory?.last?.password, "Name: 1")
+        XCTAssertEqual(newPasswordHistory?.first?.password, "Name: 1")
 
         cipherItemState.customFieldsState.customFields = [
             CustomFieldState(fieldView: .fixture(value: "3")),
@@ -383,7 +577,7 @@ final class CipherViewUpdateTests: BitwardenTestCase { // swiftlint:disable:this
         let secondComparison = comparison.updatedView(with: cipherItemState)
         let newerPasswordHistory = secondComparison.passwordHistory
 
-        XCTAssertEqual(newerPasswordHistory?.last?.password, "Name: 2")
+        XCTAssertEqual(newerPasswordHistory?.first?.password, "Name: 2")
     }
 
     /// Tests that the update succeeds when a hidden field is deleted modifies the password history..
@@ -413,7 +607,7 @@ final class CipherViewUpdateTests: BitwardenTestCase { // swiftlint:disable:this
         let secondComparison = comparison.updatedView(with: cipherItemState)
         let newerPasswordHistory = secondComparison.passwordHistory
 
-        XCTAssertEqual(newerPasswordHistory?.last?.password, "NewField: 1")
+        XCTAssertEqual(newerPasswordHistory?.first?.password, "NewField: 1")
     }
 
     /// Tests a new hidden field doesn't update the password history.
@@ -435,6 +629,53 @@ final class CipherViewUpdateTests: BitwardenTestCase { // swiftlint:disable:this
         let newPasswordHistory = comparison.passwordHistory
 
         XCTAssertNil(newPasswordHistory)
+    }
+
+    /// `updatedView(with:timeProvider:)` prepends the previous password and drops the oldest entry
+    /// when a full newest-first password history is updated.
+    func test_updatedView_passwordHistory_fullNewestFirst_dropsOldest() {
+        subject = CipherView.loginFixture(
+            login: .fixture(password: "Old password"),
+            passwordHistory: passwordHistoryFixture().reversed(),
+        )
+        cipherItemState.loginState.password = "New password"
+
+        let comparison = subject.updatedView(with: cipherItemState, timeProvider: timeProvider)
+
+        XCTAssertEqual(comparison.passwordHistory?.map(\.password), ["Old password", "5", "4", "3", "2"])
+        XCTAssertEqual(comparison.passwordHistory?.first?.lastUsedDate, now)
+    }
+
+    /// `updatedView(with:timeProvider:)` normalizes a full oldest-first password history (previously
+    /// written by iOS) to newest-first and drops the oldest entry when the password changes.
+    func test_updatedView_passwordHistory_fullOldestFirst_normalizesAndDropsOldest() {
+        subject = CipherView.loginFixture(
+            login: .fixture(password: "Old password"),
+            passwordHistory: passwordHistoryFixture(),
+        )
+        cipherItemState.loginState.password = "New password"
+
+        let comparison = subject.updatedView(with: cipherItemState, timeProvider: timeProvider)
+
+        XCTAssertEqual(comparison.passwordHistory?.map(\.password), ["Old password", "5", "4", "3", "2"])
+    }
+
+    /// `updatedView(with:timeProvider:)` adds both the previous password and a changed hidden field
+    /// ahead of the existing history, with the password first, and caps the history.
+    func test_updatedView_passwordHistory_passwordAndHiddenField_capsHistory() {
+        subject = CipherView.loginFixture(
+            fields: [.fixture(name: "Name", value: "1")],
+            login: .fixture(password: "Old password"),
+            passwordHistory: passwordHistoryFixture().reversed(),
+        )
+        cipherItemState.loginState.password = "New password"
+        cipherItemState.customFieldsState.customFields = [
+            CustomFieldState(fieldView: .fixture(name: "Name", value: "2")),
+        ]
+
+        let comparison = subject.updatedView(with: cipherItemState, timeProvider: timeProvider)
+
+        XCTAssertEqual(comparison.passwordHistory?.map(\.password), ["Old password", "Name: 1", "5", "4", "3"])
     }
 
     /// Tests that the update succeeds with a new password updating the password revision date.
@@ -492,6 +733,82 @@ final class CipherViewUpdateTests: BitwardenTestCase { // swiftlint:disable:this
         XCTAssertNil(comparison.secureNote)
     }
 
+    /// `passportItemState()` returns the passport item state from the cipher view, reading every
+    /// field.
+    func test_passportItemState() {
+        let cipherView = CipherView.fixture(
+            passport: .fixture(
+                surname: "Johnson",
+                givenName: "Mitchell",
+                dateOfBirth: Date(year: 2025, month: 4, day: 20),
+                sex: "Male",
+                birthPlace: "USA",
+                nationality: "USA",
+                issuingCountry: "United States",
+                passportNumber: "X12345678",
+                passportType: "Regular/Tourist",
+                nationalIdentificationNumber: "123456789",
+                issuingAuthority: "U.S. Department of State",
+                issueDate: Date(year: 2021, month: 8, day: 10),
+                expirationDate: Date(year: 2026, month: 8, day: 10),
+            ),
+            type: .passport,
+        )
+
+        let state = cipherView.passportItemState()
+        XCTAssertEqual(state.surname, "Johnson")
+        XCTAssertEqual(state.givenName, "Mitchell")
+        XCTAssertEqual(state.dateOfBirth, Date(year: 2025, month: 4, day: 20))
+        XCTAssertEqual(state.sex, "Male")
+        XCTAssertEqual(state.birthPlace, "USA")
+        XCTAssertEqual(state.nationality, "USA")
+        XCTAssertEqual(state.issuingCountry, "United States")
+        XCTAssertEqual(state.passportNumber, "X12345678")
+        XCTAssertEqual(state.passportType, "Regular/Tourist")
+        XCTAssertEqual(state.nationalIdentificationNumber, "123456789")
+        XCTAssertEqual(state.issuingAuthority, "U.S. Department of State")
+        XCTAssertEqual(state.issueDate, Date(year: 2021, month: 8, day: 10))
+        XCTAssertEqual(state.expirationDate, Date(year: 2026, month: 8, day: 10))
+    }
+
+    /// `passportItemState()` returns an empty state when there's no `passport` in the cipher view.
+    func test_passportItemState_nil() {
+        let cipherView = CipherView.fixture()
+        let state = cipherView.passportItemState()
+        XCTAssertEqual(state, PassportItemState())
+    }
+
+    /// `updatedView(with:)` round-trips a passport, preserving all fields.
+    func test_update_passport_edits_succeeds() {
+        cipherItemState.type = .passport
+        var expectedPassportState = PassportItemState()
+        expectedPassportState.surname = "Johnson"
+        expectedPassportState.givenName = "Mitchell"
+        expectedPassportState.dateOfBirth = Date(year: 2025, month: 4, day: 20)
+        expectedPassportState.sex = "Male"
+        expectedPassportState.birthPlace = "USA"
+        expectedPassportState.nationality = "USA"
+        expectedPassportState.issuingCountry = "United States"
+        expectedPassportState.passportNumber = "X12345678"
+        expectedPassportState.passportType = "Regular/Tourist"
+        expectedPassportState.nationalIdentificationNumber = "123456789"
+        expectedPassportState.issuingAuthority = "U.S. Department of State"
+        expectedPassportState.issueDate = Date(year: 2021, month: 8, day: 10)
+        expectedPassportState.expirationDate = Date(year: 2026, month: 8, day: 10)
+        cipherItemState.passportItemState = expectedPassportState
+
+        let comparison = subject.updatedView(with: cipherItemState)
+        XCTAssertEqual(comparison.type, .passport)
+        XCTAssertNil(comparison.login)
+        XCTAssertNil(comparison.card)
+        XCTAssertNil(comparison.identity)
+
+        XCTAssertEqual(comparison.passportItemState(), expectedPassportState)
+        XCTAssertEqual(comparison.passport?.dateOfBirth, Date(year: 2025, month: 4, day: 20))
+        XCTAssertEqual(comparison.passport?.issueDate, Date(year: 2021, month: 8, day: 10))
+        XCTAssertEqual(comparison.passport?.expirationDate, Date(year: 2026, month: 8, day: 10))
+    }
+
     /// Tests that the update succeeds with new properties.
     func test_update_identity_edits_nilValues() throws {
         let state = CipherItemState(
@@ -532,5 +849,15 @@ final class CipherViewUpdateTests: BitwardenTestCase { // swiftlint:disable:this
         XCTAssertNil(identity.state)
         XCTAssertNil(identity.postalCode)
         XCTAssertNil(identity.country)
+    }
+
+    // MARK: Private
+
+    /// Returns a full password history in oldest-first order, with passwords "1" (oldest) through
+    /// "5" (newest).
+    private func passwordHistoryFixture() -> [PasswordHistoryView] {
+        (1 ... Constants.maxCipherPasswordHistoryCount).map { index in
+            .fixture(password: "\(index)", lastUsedDate: Date(year: 2024, month: 1, day: index))
+        }
     }
 } // swiftlint:disable:this file_length

@@ -36,12 +36,67 @@ class VaultListItemRowViewTests: BitwardenTestCase {
 
     // MARK: Tests
 
+    /// The Archive group is labeled as included in the trial while the user's reverse Premium
+    /// trial is running, and other groups aren't.
+    @MainActor
+    func test_groupRow_includedInYourTrial() throws {
+        processor.state = VaultListItemRowState(
+            isPremiumTrialActive: true,
+            item: VaultListItem(id: "Archive", hasPremium: true, itemType: .group(.archive, 2)),
+            hasDivider: false,
+            showWebIcons: true,
+        )
+        XCTAssertNoThrow(try subject.inspect().find(text: Localizations.includedInYourTrial))
+        XCTAssertNoThrow(try subject.inspect().find(text: "2"))
+
+        processor.state = VaultListItemRowState(
+            isPremiumTrialActive: true,
+            item: VaultListItem(id: "Trash", itemType: .group(.trash, 2)),
+            hasDivider: false,
+            showWebIcons: true,
+        )
+        XCTAssertThrowsError(try subject.inspect().find(text: Localizations.includedInYourTrial))
+    }
+
+    /// The Archive group isn't labeled as included in the trial without a running trial.
+    @MainActor
+    func test_groupRow_includedInYourTrial_notShown() throws {
+        processor.state = VaultListItemRowState(
+            item: VaultListItem(id: "Archive", hasPremium: true, itemType: .group(.archive, 2)),
+            hasDivider: false,
+            showWebIcons: true,
+        )
+        XCTAssertThrowsError(try subject.inspect().find(text: Localizations.includedInYourTrial))
+    }
+
+    /// Test that tapping the row dispatches the `.pressed` effect.
+    @MainActor
+    func test_pressed_tap() async throws {
+        let button = try subject.inspect().find(asyncButtonWithAccessibilityIdentifier: "VaultListItemRowButton")
+        try await button.tap()
+        XCTAssertEqual(processor.effects.last, .pressed)
+    }
+
     /// Test that tapping the more button dispatches the `.morePressed` action.
     @MainActor
     func test_moreButton_tap() async throws {
         let button = try subject.inspect().find(asyncButtonWithAccessibilityLabel: Localizations.moreOptions)
         try await button.tap()
         XCTAssertEqual(processor.effects.last, .morePressed)
+    }
+
+    /// Test that the more options button isn't shown when displayed from an extension.
+    @MainActor
+    func test_moreButton_notShownFromExtension() throws {
+        processor.state = VaultListItemRowState(
+            isFromExtension: true,
+            item: .fixture(),
+            hasDivider: false,
+            showWebIcons: true,
+        )
+        XCTAssertThrowsError(
+            try subject.inspect().find(asyncButtonWithAccessibilityLabel: Localizations.moreOptions),
+        )
     }
 
     /// Test that tapping the totp copy button dispatches the `.copyTOTPCode` action.

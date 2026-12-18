@@ -31,7 +31,7 @@ class VaultListPreparedDataBuilderTests: BitwardenTestCase { // swiftlint:disabl
         errorReporter = MockErrorReporter()
         stateService = MockStateService()
         timeProvider = MockTimeProvider(.currentTime)
-        totpService = MockTOTPService()
+        totpService = MockTOTPService.withDefaults()
         subject = DefaultVaultListPreparedDataBuilder(
             cipherService: cipherService,
             clientService: clientService,
@@ -74,6 +74,63 @@ class VaultListPreparedDataBuilderTests: BitwardenTestCase { // swiftlint:disabl
         XCTAssertTrue(preparedData.cipherDecryptionFailureIds.isEmpty)
     }
 
+    /// `addItem(forGroup:with:)` adds the cipher to the group items when the group is `.bankAccount`
+    /// and the cipher is a bank account.
+    func test_addItem_forGroupBankAccount_addsItem() async {
+        let cipher = CipherListView.fixture(id: "1", type: .bankAccount(.init(accountNumber: nil, accountType: nil)))
+        let preparedData = await subject.addItem(forGroup: .bankAccount, with: cipher).build()
+
+        XCTAssertEqual(preparedData.groupItems.count, 1)
+        XCTAssertEqual(preparedData.groupItems[0].id, "1")
+    }
+
+    /// `addItem(forGroup:with:)` doesn't add the cipher to the group items when the group is
+    /// `.bankAccount` but the cipher is not a bank account.
+    func test_addItem_forGroupBankAccount_skipsNonBankAccount() async {
+        let cipher = CipherListView.fixture(id: "1", type: .identity)
+        let preparedData = await subject.addItem(forGroup: .bankAccount, with: cipher).build()
+
+        XCTAssertTrue(preparedData.groupItems.isEmpty)
+    }
+
+    /// `addItem(forGroup:with:)` adds the cipher to the group items when the group is `.driversLicense`
+    /// and the cipher is a driver's license.
+    func test_addItem_forGroupDriversLicense_succeeds() async {
+        let cipher = CipherListView.fixture(id: "1", type: .driversLicense)
+        let preparedData = await subject.addItem(forGroup: .driversLicense, with: cipher).build()
+
+        XCTAssertEqual(preparedData.groupItems.count, 1)
+        XCTAssertEqual(preparedData.groupItems[0].id, "1")
+    }
+
+    /// `addItem(forGroup:with:)` doesn't add the cipher to the group items when the group is
+    /// `.driversLicense` but the cipher is not a driver's license.
+    func test_addItem_forGroupDriversLicense_nonMatchingType() async {
+        let cipher = CipherListView.fixture(id: "1", type: .identity)
+        let preparedData = await subject.addItem(forGroup: .driversLicense, with: cipher).build()
+
+        XCTAssertTrue(preparedData.groupItems.isEmpty)
+    }
+
+    /// `addItem(forGroup:with:)` adds the cipher to the group items when the group is `.passport`
+    /// and the cipher is a passport.
+    func test_addItem_forGroupPassport_succeeds() async {
+        let cipher = CipherListView.fixture(id: "1", type: .passport)
+        let preparedData = await subject.addItem(forGroup: .passport, with: cipher).build()
+
+        XCTAssertEqual(preparedData.groupItems.count, 1)
+        XCTAssertEqual(preparedData.groupItems[0].id, "1")
+    }
+
+    /// `addItem(forGroup:with:)` doesn't add the cipher to the group items when the group is
+    /// `.passport` but the cipher is not a passport.
+    func test_addItem_forGroupPassport_nonMatchingType() async {
+        let cipher = CipherListView.fixture(id: "1", type: .identity)
+        let preparedData = await subject.addItem(forGroup: .passport, with: cipher).build()
+
+        XCTAssertTrue(preparedData.groupItems.isEmpty)
+    }
+
     /// `addFavoriteItem(cipher:)` adds a favorite list item to the prepared data when cipher is favorite.
     func test_addFavoriteItem_succeeds() {
         let cipher = CipherListView.fixture(favorite: true)
@@ -105,10 +162,7 @@ class VaultListPreparedDataBuilderTests: BitwardenTestCase { // swiftlint:disabl
     func test_addFido2Item_succeeds() async {
         let cipher = CipherListView.fixture(id: "1")
         cipherService.fetchCipherResult = .success(.fixture(id: "1"))
-        clientService.mockPlatform
-            .fido2Mock
-            .decryptFido2AutofillCredentialsMocker
-            .withResult([.fixture()])
+        clientService.mockPlatform.mockFido2.getFido2AutofillCredentialsReturnValue = [.fixture()]
 
         let preparedData = await subject.addFido2Item(cipher: cipher).build()
 
@@ -136,14 +190,11 @@ class VaultListPreparedDataBuilderTests: BitwardenTestCase { // swiftlint:disabl
         XCTAssertEqual(errorReporter.errors as? [BitwardenTestError], [.example])
     }
 
-    /// `addFido2Item(cipher:)` does not add a Fido2 item when decryptFido2AutofillCredentials returns empty.
+    /// `addFido2Item(cipher:)` does not add a Fido2 item when getFido2AutofillCredentials returns empty.
     func test_addFido2Item_emptyFido2Credentials() async {
         let cipher = CipherListView.fixture(id: "1")
         cipherService.fetchCipherResult = .success(.fixture(id: "1"))
-        clientService.mockPlatform
-            .fido2Mock
-            .decryptFido2AutofillCredentialsMocker
-            .withResult([])
+        clientService.mockPlatform.mockFido2.getFido2AutofillCredentialsReturnValue = []
 
         let preparedData = await subject.addFido2Item(cipher: cipher).build()
 
@@ -170,7 +221,7 @@ class VaultListPreparedDataBuilderTests: BitwardenTestCase { // swiftlint:disabl
 
         XCTAssertEqual(preparedData.folders.count, 1)
         XCTAssertEqual(preparedData.folders[0].id, "1")
-        XCTAssertEqual(preparedData.foldersCount["1"], 1)
+        XCTAssertEqual(preparedData.folderCipherIds["1"], ["1"])
     }
 
     /// `addFolderItem(cipher:filter:folders:)` doesn't add a folder to the prepared data when the cipher doesn't
@@ -186,7 +237,7 @@ class VaultListPreparedDataBuilderTests: BitwardenTestCase { // swiftlint:disabl
             .build()
 
         XCTAssertTrue(preparedData.folders.isEmpty)
-        XCTAssertTrue(preparedData.foldersCount.isEmpty)
+        XCTAssertTrue(preparedData.folderCipherIds.isEmpty)
     }
 
     /// `addFolderItem(cipher:filter:folders:)` doesn't add a folder to the prepared data when the cipher
@@ -202,7 +253,7 @@ class VaultListPreparedDataBuilderTests: BitwardenTestCase { // swiftlint:disabl
             .build()
 
         XCTAssertTrue(preparedData.folders.isEmpty)
-        XCTAssertTrue(preparedData.foldersCount.isEmpty)
+        XCTAssertTrue(preparedData.folderCipherIds.isEmpty)
     }
 
     /// `addFolderItem(cipher:filter:folders:)` adds a folder to the prepared data when the ciphers belongs
@@ -236,7 +287,36 @@ class VaultListPreparedDataBuilderTests: BitwardenTestCase { // swiftlint:disabl
 
         XCTAssertEqual(preparedData.folders.count, 1)
         XCTAssertEqual(preparedData.folders[0].id, "1")
-        XCTAssertEqual(preparedData.foldersCount["1"], 3)
+        XCTAssertEqual(preparedData.folderCipherIds["1"], ["1", "2", "4"])
+    }
+
+    /// `addFolderItem(cipher:filter:folders:)` adds the folder to the prepared data but doesn't track
+    /// the cipher in the folder when the cipher has no ID.
+    func test_addFolderItem_cipherWithoutId() {
+        let cipher = CipherListView.fixture(id: nil, folderId: "1")
+        let preparedData = subject
+            .addFolderItem(
+                cipher: cipher,
+                filter: VaultListFilter(filterType: .myVault),
+                folders: [.fixture(id: "1"), .fixture(id: "2")],
+            )
+            .build()
+
+        XCTAssertEqual(preparedData.folders.map(\.id), ["1"])
+        XCTAssertTrue(preparedData.folderCipherIds.isEmpty)
+    }
+
+    /// `addFolderItem(cipher:filter:folders:)` tracks each cipher in a folder only once when the
+    /// same cipher is added multiple times.
+    func test_addFolderItem_sameCipherMultipleTimes() {
+        let filter = VaultListFilter(filterType: .allVaults)
+        let folders: [Folder] = [.fixture(id: "1")]
+        let preparedData = subject
+            .addFolderItem(cipher: CipherListView.fixture(id: "1", folderId: "1"), filter: filter, folders: folders)
+            .addFolderItem(cipher: CipherListView.fixture(id: "1", folderId: "1"), filter: filter, folders: folders)
+            .build()
+
+        XCTAssertEqual(preparedData.folderCipherIds["1"], ["1"])
     }
 
     /// `addNoFolderItem(cipher:)` adds a "no folder" list item to the prepared data when cipher
@@ -280,6 +360,8 @@ class VaultListPreparedDataBuilderTests: BitwardenTestCase { // swiftlint:disabl
             .incrementCipherTypeCount(cipher: .fixture(type: .card(.fixture())))
             .incrementCipherTypeCount(cipher: .fixture(type: .login(.fixture())))
             .incrementCipherTypeCount(cipher: .fixture(type: .secureNote))
+            .incrementCipherTypeCount(cipher: .fixture(type: .driversLicense))
+            .incrementCipherTypeCount(cipher: .fixture(type: .passport))
             .build()
 
         XCTAssertEqual(preparedData.countPerCipherType[.card], 3)
@@ -287,6 +369,8 @@ class VaultListPreparedDataBuilderTests: BitwardenTestCase { // swiftlint:disabl
         XCTAssertEqual(preparedData.countPerCipherType[.identity], 1)
         XCTAssertEqual(preparedData.countPerCipherType[.secureNote], 2)
         XCTAssertEqual(preparedData.countPerCipherType[.sshKey], 1)
+        XCTAssertEqual(preparedData.countPerCipherType[.driversLicense], 1)
+        XCTAssertEqual(preparedData.countPerCipherType[.passport], 1)
     }
 
     /// `incrementCipherDeletedCount()` increments cipher deleted count on the prepared data.
@@ -310,7 +394,7 @@ class VaultListPreparedDataBuilderTests: BitwardenTestCase { // swiftlint:disabl
             .incrementCollectionCount(cipher: cipher)
             .build()
 
-        XCTAssertEqual(preparedData.collectionsCount["1"], 1)
+        XCTAssertEqual(preparedData.collectionCipherIds["1"], ["1"])
     }
 
     /// `incrementCollectionCount(cipher:)` increments the collection count for the cipher's collections
@@ -323,8 +407,8 @@ class VaultListPreparedDataBuilderTests: BitwardenTestCase { // swiftlint:disabl
             .incrementCollectionCount(cipher: cipher)
             .build()
 
-        XCTAssertEqual(preparedData.collectionsCount["1"], 1)
-        XCTAssertEqual(preparedData.collectionsCount["2"], 1)
+        XCTAssertEqual(preparedData.collectionCipherIds["1"], ["1"])
+        XCTAssertEqual(preparedData.collectionCipherIds["2"], ["1"])
     }
 
     /// `incrementCollectionCount(cipher:)` does not increment the collection count when the cipher
@@ -337,7 +421,7 @@ class VaultListPreparedDataBuilderTests: BitwardenTestCase { // swiftlint:disabl
             .incrementCollectionCount(cipher: cipher)
             .build()
 
-        XCTAssertNil(preparedData.collectionsCount["1"])
+        XCTAssertNil(preparedData.collectionCipherIds["1"])
     }
 
     /// `incrementCollectionCount(cipher:)` does not increment the collection count when the cipher's collection
@@ -350,14 +434,40 @@ class VaultListPreparedDataBuilderTests: BitwardenTestCase { // swiftlint:disabl
             .incrementCollectionCount(cipher: cipher)
             .build()
 
-        XCTAssertNil(preparedData.collectionsCount["2"])
-        XCTAssertNil(preparedData.collectionsCount["1"])
+        XCTAssertNil(preparedData.collectionCipherIds["2"])
+        XCTAssertNil(preparedData.collectionCipherIds["1"])
+    }
+
+    /// `incrementCollectionCount(cipher:)` does not track the cipher in its collections when the
+    /// cipher has no ID.
+    func test_incrementCollectionCount_doesNotIncrementWhenCipherHasNoId() {
+        let collection = Collection.fixture(id: "1")
+        let cipher = CipherListView.fixture(id: nil, collectionIds: ["1"])
+        let preparedData = subject
+            .prepareCollections(collections: [collection], filterType: .allVaults)
+            .incrementCollectionCount(cipher: cipher)
+            .build()
+
+        XCTAssertTrue(preparedData.collectionCipherIds.isEmpty)
+    }
+
+    /// `incrementCollectionCount(cipher:)` tracks each cipher in a collection only once when the
+    /// same cipher is counted multiple times.
+    func test_incrementCollectionCount_sameCipherMultipleTimes() {
+        let collection = Collection.fixture(id: "1")
+        let cipher = CipherListView.fixture(id: "1", collectionIds: ["1"])
+        let preparedData = subject
+            .prepareCollections(collections: [collection], filterType: .allVaults)
+            .incrementCollectionCount(cipher: cipher)
+            .incrementCollectionCount(cipher: cipher)
+            .build()
+
+        XCTAssertEqual(preparedData.collectionCipherIds["1"], ["1"])
     }
 
     /// `incrementTOTPCount(cipher:)` increments the TOTP items count when cipher has TOTP and user has access.
     func test_incrementTOTPCount_incrementsWhenCipherHasTOTPAndAccess() async {
         let cipher = CipherListView.fixture(type: .login(.fixture(totp: "123456")))
-        stateService.doesActiveAccountHavePremiumResult = true
 
         let preparedData = await subject.incrementTOTPCount(cipher: cipher).build()
 
@@ -367,27 +477,27 @@ class VaultListPreparedDataBuilderTests: BitwardenTestCase { // swiftlint:disabl
     /// `incrementTOTPCount(cipher:)` does not increment the TOTP items count when cipher does not have TOTP.
     func test_incrementTOTPCount_doesNotIncrementWhenCipherHasNoTOTP() async {
         let cipher = CipherListView.fixture(type: .login(.fixture(totp: nil)))
-        totpService.isTotpAuthorizedResult = false
+        totpService.isTotpAuthorizedReturnValue = false
         let preparedData = await subject.incrementTOTPCount(cipher: cipher).build()
 
         XCTAssertEqual(preparedData.totpItemsCount, 0)
     }
 
-    /// `incrementTOTPCount(cipher:)` does not increment the TOTP items count when user does not have premium
-    ///  or organiation access.
+    /// `incrementTOTPCount(cipher:)` does not increment the TOTP items count when user does not have Premium
+    ///  or organization access.
     func test_incrementTOTPCount_doesNotIncrementWhenNoAccess() async {
         let cipher = CipherListView.fixture(type: .login(.fixture(totp: "123456")), organizationUseTotp: false)
-        totpService.isTotpAuthorizedResult = false
+        totpService.isTotpAuthorizedReturnValue = false
         let preparedData = await subject.incrementTOTPCount(cipher: cipher).build()
 
         XCTAssertEqual(preparedData.totpItemsCount, 0)
     }
 
-    /// `incrementTOTPCount(cipher:)` does not increment the TOTP items count when user has premium access
+    /// `incrementTOTPCount(cipher:)` does not increment the TOTP items count when user has Premium access
     /// but cipher is not a login.
     func test_incrementTOTPCount_doesNotIncrementWhenNotALogin() async {
         let cipher = CipherListView.fixture(type: .secureNote)
-        totpService.isTotpAuthorizedResult = false
+        totpService.isTotpAuthorizedReturnValue = false
         let preparedData = await subject.incrementTOTPCount(cipher: cipher).build()
 
         XCTAssertEqual(preparedData.totpItemsCount, 0)
@@ -397,7 +507,6 @@ class VaultListPreparedDataBuilderTests: BitwardenTestCase { // swiftlint:disabl
     /// is present but invalid (code generation fails).
     func test_incrementTOTPCount_doesNotIncrementWhenTOTPCodeIsInvalid() async {
         let cipher = CipherListView.fixture(type: .login(.fixture(totp: "otpauth://totp")))
-        stateService.doesActiveAccountHavePremiumResult = true
         clientService.mockVault.generateTOTPCodeResult = .failure(BitwardenTestError.example)
 
         let preparedData = await subject.incrementTOTPCount(cipher: cipher).build()
@@ -409,7 +518,6 @@ class VaultListPreparedDataBuilderTests: BitwardenTestCase { // swiftlint:disabl
     ///  with TOTP enabled.
     func test_incrementTOTPCount_incrementsWhenOrgHasTotpEnabled() async {
         let cipher = CipherListView.fixture(type: .login(.fixture(totp: "123456")), organizationUseTotp: true)
-        stateService.doesActiveAccountHavePremiumResult = false
 
         let preparedData = await subject.incrementTOTPCount(cipher: cipher).build()
 
@@ -495,6 +603,22 @@ class VaultListPreparedDataBuilderTests: BitwardenTestCase { // swiftlint:disabl
         XCTAssertTrue(preparedData.folders.isEmpty)
     }
 
+    /// `prepareNewItemTypesEnabled(_:)` stores `true` on the prepared data when the flag is enabled.
+    func test_prepareNewItemTypesEnabled_true() {
+        let preparedData = subject
+            .prepareNewItemTypesEnabled(true)
+            .build()
+        XCTAssertTrue(preparedData.isNewItemTypesEnabled)
+    }
+
+    /// `prepareNewItemTypesEnabled(_:)` stores `false` on the prepared data when the flag is disabled.
+    func test_prepareNewItemTypesEnabled_false() {
+        let preparedData = subject
+            .prepareNewItemTypesEnabled(false)
+            .build()
+        XCTAssertFalse(preparedData.isNewItemTypesEnabled)
+    }
+
     /// `test_prepareRestrictItemsPolicyOrganizations(restrictedOrganizationIds:)` adds restrictedOrganizationIds
     /// to prepared data
     func test_prepareRestrictItemsPolicyOrganizations() {
@@ -549,7 +673,6 @@ class VaultListPreparedDataBuilderTests: BitwardenTestCase { // swiftlint:disabl
     /// when match result is exact and group is TOTP.
     func test_addSearchResultItem_exactMatch_totpGroup() async {
         let cipher = CipherListView.fixture(id: "1", type: .login(.fixture(totp: "123456")))
-        stateService.doesActiveAccountHavePremiumResult = true
 
         let preparedData = await subject
             .addSearchResultItem(withMatchResult: .exact, cipher: cipher, for: .totp)
@@ -564,7 +687,6 @@ class VaultListPreparedDataBuilderTests: BitwardenTestCase { // swiftlint:disabl
     /// when match result is fuzzy and group is TOTP.
     func test_addSearchResultItem_fuzzyMatch_totpGroup() async {
         let cipher = CipherListView.fixture(id: "2", type: .login(.fixture(totp: "654321")))
-        stateService.doesActiveAccountHavePremiumResult = true
 
         let preparedData = await subject
             .addSearchResultItem(withMatchResult: .fuzzy, cipher: cipher, for: .totp)
@@ -579,7 +701,6 @@ class VaultListPreparedDataBuilderTests: BitwardenTestCase { // swiftlint:disabl
     /// has no TOTP configured.
     func test_addSearchResultItem_totpGroup_noTOTP() async {
         let cipher = CipherListView.fixture(id: "3", type: .login(.fixture(totp: nil)))
-        stateService.doesActiveAccountHavePremiumResult = true
 
         let preparedData = await subject
             .addSearchResultItem(withMatchResult: .exact, cipher: cipher, for: .totp)
@@ -590,10 +711,10 @@ class VaultListPreparedDataBuilderTests: BitwardenTestCase { // swiftlint:disabl
     }
 
     /// `addSearchResultItem(withMatchResult:cipher:for:)` does not add a TOTP item when the user
-    /// does not have premium access.
+    /// does not have Premium access.
     func test_addSearchResultItem_totpGroup_noPremiumAccess() async {
         let cipher = CipherListView.fixture(id: "4", type: .login(.fixture(totp: "123456")), organizationUseTotp: false)
-        totpService.isTotpAuthorizedResult = false
+        totpService.isTotpAuthorizedReturnValue = false
 
         let preparedData = await subject
             .addSearchResultItem(withMatchResult: .exact, cipher: cipher, for: .totp)

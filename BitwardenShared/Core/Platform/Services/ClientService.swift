@@ -1,3 +1,5 @@
+// swiftlint:disable file_length
+
 import BitwardenKit
 import BitwardenSdk
 
@@ -51,6 +53,13 @@ protocol ClientService {
     ///
     func platform(for userId: String?, isPreAuth: Bool) async throws -> PlatformClientService
 
+    /// Returns a `PoliciesClientProtocol` for policy data tasks.
+    ///
+    /// - Parameter userId: The user ID mapped to the client instance.
+    /// - Returns: A `PoliciesClientProtocol` for policy data tasks.
+    ///
+    func policies(for userId: String?) async throws -> PoliciesClientProtocol
+
     /// Removes the user's client from memory.
     ///
     /// - Parameter userId: The user's ID.
@@ -63,6 +72,13 @@ protocol ClientService {
     /// - Returns: A `SendClientProtocol` for vault data tasks.
     ///
     func sends(for userId: String?) async throws -> SendClientProtocol
+
+    /// Returns a `UserCryptoManagementClientService` for SDK-managed user crypto state tasks.
+    ///
+    /// - Parameter userId: The user ID mapped to the client instance.
+    /// - Returns: A `UserCryptoManagementClientService` for SDK-managed user crypto state tasks.
+    ///
+    func userCryptoManagement(for userId: String?) async throws -> UserCryptoManagementClientService
 
     /// Returns a `VaultClientService` for vault data tasks.
     ///
@@ -105,6 +121,12 @@ extension ClientService {
         try await generators(for: nil, isPreAuth: isPreAuth)
     }
 
+    /// Returns a `PoliciesClientProtocol` for policy data tasks.
+    ///
+    func policies() async throws -> PoliciesClientProtocol {
+        try await policies(for: nil)
+    }
+
     /// Returns a `PlatformClientService` for client platform tasks.
     ///
     /// - Parameter isPreAuth: Whether the client is being used for a user prior to authentication
@@ -123,6 +145,12 @@ extension ClientService {
     ///
     func sends() async throws -> SendClientProtocol {
         try await sends(for: nil)
+    }
+
+    /// Returns a `UserCryptoManagementClientService` for SDK-managed user crypto state tasks.
+    ///
+    func userCryptoManagement() async throws -> UserCryptoManagementClientService {
+        try await userCryptoManagement(for: nil)
     }
 
     /// Returns a `VaultClientService` for vault data tasks.
@@ -152,6 +180,9 @@ actor DefaultClientService: ClientService {
     /// The factory to create SDK repositories.
     private let sdkRepositoryFactory: SdkRepositoryFactory
 
+    /// The service used to manage the account state the SDK state bridge reads from and writes to.
+    private let sdkStateBridgeStateService: SdkStateBridgeStateService
+
     /// The service used by the application to manage account state.
     private let stateService: StateService
 
@@ -167,6 +198,8 @@ actor DefaultClientService: ClientService {
     ///   - configService: The service to get server-specified configuration.
     ///   - errorReporter: The service used by the application to report non-fatal errors.
     ///   - sdkRepositoryFactory: The factory to create SDK repositories.
+    ///   - sdkStateBridgeStateService: The service used to manage the account state the SDK state
+    ///     bridge reads from and writes to.
     ///   - stateService: The service used by the application to manage account state.
     ///
     init(
@@ -174,12 +207,14 @@ actor DefaultClientService: ClientService {
         configService: ConfigService,
         errorReporter: ErrorReporter,
         sdkRepositoryFactory: SdkRepositoryFactory,
+        sdkStateBridgeStateService: SdkStateBridgeStateService,
         stateService: StateService,
     ) {
         self.clientBuilder = clientBuilder
         self.configService = configService
         self.errorReporter = errorReporter
         self.sdkRepositoryFactory = sdkRepositoryFactory
+        self.sdkStateBridgeStateService = sdkStateBridgeStateService
         self.stateService = stateService
 
         Task {
@@ -217,6 +252,10 @@ actor DefaultClientService: ClientService {
         try await client(for: userId, isPreAuth: isPreAuth).platform()
     }
 
+    func policies(for userId: String?) async throws -> PoliciesClientProtocol {
+        try await client(for: userId).policies()
+    }
+
     func removeClient(for userId: String?) async throws {
         let userId = try await stateService.getAccountIdOrActiveId(userId: userId)
         userClientArray.removeValue(forKey: userId)
@@ -224,6 +263,10 @@ actor DefaultClientService: ClientService {
 
     func sends(for userId: String?) async throws -> SendClientProtocol {
         try await client(for: userId).sends()
+    }
+
+    func userCryptoManagement(for userId: String?) async throws -> UserCryptoManagementClientService {
+        try await client(for: userId).userCryptoManagement()
     }
 
     func vault(for userId: String?) async throws -> VaultClientService {
@@ -284,6 +327,11 @@ actor DefaultClientService: ClientService {
     ///   - client: The SDK client to configure.
     ///   - userId: The user ID the SDK client instance belongs to.
     func configureNewClient(_ client: BitwardenSdkClient, for userId: String) async {
+        client.kmStateBridge().registerBridgeImpl(bridgeImpl: SdkStateBridge(
+            errorReporter: errorReporter,
+            stateService: sdkStateBridgeStateService,
+            userId: userId,
+        ))
         client.platform().state().registerClientManagedRepositories(
             repositories: sdkRepositoryFactory.makeRepositories(userId: userId),
         )
@@ -307,17 +355,18 @@ actor DefaultClientService: ClientService {
     /// - Parameter config: Config to update the flags.
     private func loadFlags(_ config: ServerConfig?, for client: BitwardenSdkClient) async {
         do {
-            guard let config else {
+            guard config != nil else {
                 return
             }
 
-            let cipherKeyEncryptionFlagEnabled: Bool = await configService.getFeatureFlag(
-                .cipherKeyEncryption,
-            )
-            let enableCipherKeyEncryption = cipherKeyEncryptionFlagEnabled && config.supportsCipherKeyEncryption()
-
-            try await client.platform().loadFlags([
-                FeatureFlag.enableCipherKeyEncryption.rawValue: enableCipherKeyEncryption,
+            let p384PasskeysEnabled: Bool = await configService.getFeatureFlag(.p384Passkeys)
+            let p521PasskeysEnabled: Bool = await configService.getFeatureFlag(.p521Passkeys)
+            let mlDsaPasskeysEnabled: Bool = await configService.getFeatureFlag(.mlDsaPasskeys)
+            try await client.platform().loadFlags(flags: [
+                FeatureFlag.enableCipherKeyEncryption.rawValue: true,
+                FeatureFlag.p384Passkeys.rawValue: p384PasskeysEnabled,
+                FeatureFlag.p521Passkeys.rawValue: p521PasskeysEnabled,
+                FeatureFlag.mlDsaPasskeys.rawValue: mlDsaPasskeysEnabled,
             ])
         } catch {
             errorReporter.log(error: error)
@@ -342,11 +391,21 @@ protocol BitwardenSdkClient {
     /// Returns generator operations.
     func generators() -> GeneratorClientsProtocol
 
+    /// Returns the key management state bridge client, used to register the app's
+    /// `StateBridgeForeignImpl` implementation so the SDK can read/write mobile state directly.
+    func kmStateBridge() -> StateBridgeClientProtocol
+
     /// Returns platform operations.
     func platform() -> PlatformClientService
 
+    /// Returns policy operations.
+    func policies() -> PoliciesClientProtocol
+
     /// Returns sends operations.
     func sends() -> SendClientProtocol
+
+    /// Returns SDK-managed user crypto state operations.
+    func userCryptoManagement() -> UserCryptoManagementClientService
 
     /// Returns vault operations.
     func vault() -> VaultClientService
@@ -371,12 +430,24 @@ extension Client: BitwardenSdkClient {
         generators() as GeneratorClients
     }
 
+    func kmStateBridge() -> StateBridgeClientProtocol {
+        kmStateBridge() as StateBridgeClient
+    }
+
     func platform() -> PlatformClientService {
         platform() as PlatformClient
     }
 
+    func policies() -> PoliciesClientProtocol {
+        policies() as PoliciesClient
+    }
+
     func sends() -> SendClientProtocol {
         sends() as SendClient
+    }
+
+    func userCryptoManagement() -> UserCryptoManagementClientService {
+        userCryptoManagement() as UserCryptoManagementClient
     }
 
     func vault() -> VaultClientService {

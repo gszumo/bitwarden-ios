@@ -1,4 +1,6 @@
+import BitwardenKit
 import BitwardenKitMocks
+import TestHelpers
 import XCTest
 
 @testable import BitwardenShared
@@ -10,11 +12,9 @@ class SettingsProcessorTests: BitwardenTestCase {
     var configService: MockConfigService!
     var coordinator: MockCoordinator<SettingsRoute, SettingsEvent>!
     var delegate: MockSettingsProcessorDelegate!
-    var environmentService: MockEnvironmentService!
     var errorReporter: MockErrorReporter!
     var subject: SettingsProcessor!
     var stateService: MockStateService!
-    var vaultRepository: MockVaultRepository!
 
     // MARK: Setup & Teardown
 
@@ -24,10 +24,8 @@ class SettingsProcessorTests: BitwardenTestCase {
         configService = MockConfigService()
         coordinator = MockCoordinator()
         delegate = MockSettingsProcessorDelegate()
-        environmentService = MockEnvironmentService()
         errorReporter = MockErrorReporter()
         stateService = MockStateService()
-        vaultRepository = MockVaultRepository()
 
         setUpSubject()
     }
@@ -38,30 +36,33 @@ class SettingsProcessorTests: BitwardenTestCase {
         configService = nil
         coordinator = nil
         delegate = nil
-        environmentService = nil
         errorReporter = nil
         subject = nil
         stateService = nil
-        vaultRepository = nil
     }
 
     @MainActor
-    func setUpSubject() {
+    func setUpSubject(presentationMode: SettingsPresentationMode = .tab) {
         subject = SettingsProcessor(
             coordinator: coordinator.asAnyCoordinator(),
             delegate: delegate,
             services: ServiceContainer.withMocks(
                 configService: configService,
-                environmentService: environmentService,
                 errorReporter: errorReporter,
                 stateService: stateService,
-                vaultRepository: vaultRepository,
             ),
-            state: SettingsState(),
+            state: SettingsState(presentationMode: presentationMode),
         )
     }
 
     // MARK: Tests
+
+    /// `init()` does not subscribe to the badge publisher when the presentation mode is `.preLogin`.
+    @MainActor
+    func test_init_preLogin_doesNotSubscribeToBadgePublisher() async {
+        setUpSubject(presentationMode: .preLogin)
+        XCTAssertNil(subject.badgeUpdateTask)
+    }
 
     /// `init()` subscribes to the badge publisher and notifies the delegate to update the badge
     /// count when it changes.
@@ -69,6 +70,7 @@ class SettingsProcessorTests: BitwardenTestCase {
     func test_init_subscribesToBadgePublisher() async throws {
         stateService.activeAccount = .fixture()
         setUpSubject()
+        XCTAssertNotNil(subject.badgeUpdateTask)
 
         var badgeState = SettingsBadgeState.fixture(badgeValue: "1", vaultUnlockSetupProgress: .setUpLater)
         stateService.settingsBadgeSubject.send(badgeState)
@@ -91,6 +93,28 @@ class SettingsProcessorTests: BitwardenTestCase {
         try await waitForAsync { self.delegate.badgeValue == nil }
         XCTAssertNil(delegate.badgeValue)
         XCTAssertEqual(subject.state.badgeState, badgeState)
+    }
+
+    /// `init()` subscribes to the badge publisher and excludes the autofill setup progress from
+    /// the tab's badge count when the autofill off action card is enabled.
+    @MainActor
+    func test_init_subscribesToBadgePublisher_autofillOffActionCardEnabled() async throws {
+        configService.featureFlagsBool[.autofillOffActionCard] = true
+        stateService.activeAccount = .fixture()
+        setUpSubject()
+
+        delegate.badgeValue = "initial"
+        let badgeState = SettingsBadgeState.fixture(
+            autofillSetupProgress: .setUpLater,
+            badgeValue: "2",
+            vaultUnlockSetupProgress: .setUpLater,
+        )
+        stateService.settingsBadgeSubject.send(badgeState)
+        try await waitForAsync { self.delegate.badgeValue == "1" }
+        XCTAssertEqual(delegate.badgeValue, "1")
+        XCTAssertEqual(subject.state.badgeState, badgeState)
+        XCTAssertTrue(subject.state.isAutofillOffActionCardEnabled)
+        XCTAssertNil(subject.state.autofillBadgeValue)
     }
 
     /// `init()` subscribes to the badge publisher and logs an error if one occurs.
@@ -141,7 +165,7 @@ class SettingsProcessorTests: BitwardenTestCase {
     func test_receive_dismiss() {
         subject.receive(.dismiss)
 
-        XCTAssertEqual(coordinator.routes.last, .dismiss)
+        XCTAssertEqual(coordinator.routes.last, .dismiss())
     }
 
     /// Receiving `.otherPressed` navigates to the other screen.
@@ -152,24 +176,6 @@ class SettingsProcessorTests: BitwardenTestCase {
         XCTAssertEqual(coordinator.routes.last, .other)
     }
 
-    /// Receiving `.planPressed` navigates to the premium upgrade screen for a free user.
-    @MainActor
-    func test_receive_planPressed_freeUser() {
-        subject.state.hasPremium = false
-        subject.receive(.planPressed)
-
-        XCTAssertEqual(coordinator.routes.last, .premiumUpgrade)
-    }
-
-    /// Receiving `.planPressed` navigates to the premium plan screen for a premium user.
-    @MainActor
-    func test_receive_planPressed_hasPremium() {
-        subject.state.hasPremium = true
-        subject.receive(.planPressed)
-
-        XCTAssertEqual(coordinator.routes.last, .premiumPlan)
-    }
-
     /// Receiving `.vaultPressed` navigates to the vault settings screen.
     @MainActor
     func test_receive_vaultPressed() {
@@ -178,54 +184,22 @@ class SettingsProcessorTests: BitwardenTestCase {
         XCTAssertEqual(coordinator.routes.last, .vault)
     }
 
-    /// `perform(.appeared)` hides the plan row when the feature flag is disabled.
+    /// `perform(.appeared)` does nothing in pre-login presentation mode.
     @MainActor
-    func test_perform_appeared_hidesPlanRow_featureFlagOff() async {
-        configService.featureFlagsBool[.premiumUpgradePath] = false
-        vaultRepository.doesActiveAccountHavePremiumResult = true
-        environmentService.region = .unitedStates
-
+    func test_perform_appeared_preLogin_doesNothing() async {
+        setUpSubject(presentationMode: .preLogin)
         await subject.perform(.appeared)
-
-        XCTAssertFalse(subject.state.showPlanRow)
-    }
-
-    /// `perform(.appeared)` shows the plan row for a free user when the feature flag is enabled.
-    @MainActor
-    func test_perform_appeared_showsPlanRow_freeUser() async {
-        configService.featureFlagsBool[.premiumUpgradePath] = true
-        vaultRepository.doesActiveAccountHavePremiumResult = false
-        environmentService.region = .unitedStates
-
-        await subject.perform(.appeared)
-
-        XCTAssertTrue(subject.state.showPlanRow)
         XCTAssertFalse(subject.state.hasPremium)
-    }
-
-    /// `perform(.appeared)` hides the plan row when the user is self-hosted.
-    @MainActor
-    func test_perform_appeared_hidesPlanRow_selfHosted() async {
-        configService.featureFlagsBool[.premiumUpgradePath] = true
-        vaultRepository.doesActiveAccountHavePremiumResult = true
-        environmentService.region = .selfHosted
-
-        await subject.perform(.appeared)
-
         XCTAssertFalse(subject.state.showPlanRow)
     }
 
-    /// `perform(.appeared)` shows the plan row when the feature flag is enabled and the user has premium.
+    /// `receive(.clearUrl)` clears the URL from state.
     @MainActor
-    func test_perform_appeared_showsPlanRow_hasPremium() async {
-        configService.featureFlagsBool[.premiumUpgradePath] = true
-        vaultRepository.doesActiveAccountHavePremiumResult = true
-        environmentService.region = .unitedStates
+    func test_receive_clearUrl() {
+        subject.state.url = .example
+        subject.receive(.clearUrl)
 
-        await subject.perform(.appeared)
-
-        XCTAssertTrue(subject.state.showPlanRow)
-        XCTAssertTrue(subject.state.hasPremium)
+        XCTAssertNil(subject.state.url)
     }
 }
 

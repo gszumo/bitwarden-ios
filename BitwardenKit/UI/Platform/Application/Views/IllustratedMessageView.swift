@@ -40,6 +40,7 @@ public struct IllustratedMessageView<Accessory: View>: View {
                 .if(style.imageColor != nil) { view in
                     view.foregroundStyle(style.imageColor!)
                 }
+                .accessibilityHidden(true)
 
             VStack(spacing: style.spaceBetweenTitleAndMessage) {
                 if let title {
@@ -51,6 +52,7 @@ public struct IllustratedMessageView<Accessory: View>: View {
                 Text(LocalizedStringKey(message))
                     .styleGuide(style.messageTextStyle)
                     .accessibilityIdentifier("HeaderMessage")
+                    .accessibilityLinks(in: message)
 
                 if let accessory {
                     accessory

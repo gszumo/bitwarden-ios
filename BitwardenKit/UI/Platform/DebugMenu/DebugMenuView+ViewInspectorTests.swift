@@ -43,6 +43,22 @@ class DebugMenuViewTests: BitwardenTestCase {
 
     // MARK: Tests
 
+    /// Tapping the add fill assist rule button dispatches the `.addFillAssistRuleTapped` action.
+    @MainActor
+    func test_addFillAssistRule_tap() throws {
+        let button = try subject.inspect().find(button: "Add fill assist rule")
+        try button.tap()
+        XCTAssertEqual(processor.dispatchedActions.last, .addFillAssistRuleTapped)
+    }
+
+    /// Tapping the clear masterPasswordUnlock button sends the correct effect.
+    @MainActor
+    func test_clearMasterPasswordUnlock_tapped() async throws {
+        let button = try subject.inspect().find(asyncButton: Localizations.clearMasterPasswordUnlock)
+        try await button.tap()
+        XCTAssertEqual(processor.effects.last, .clearMasterPasswordUnlock)
+    }
+
     /// Test that the clear SSO Cookies button sends the correct effect.
     @MainActor
     func test_clearSSOCookies_tapped() async throws {
@@ -101,6 +117,22 @@ class DebugMenuViewTests: BitwardenTestCase {
         let button = try subject.inspect().find(button: Localizations.generateSdkErrorReport)
         try button.tap()
         XCTAssertEqual(processor.dispatchedActions.last, .generateSdkErrorReport)
+    }
+
+    /// Tapping the show account setup onboarding again button sends the correct effect.
+    @MainActor
+    func test_markAccountSetupOnboardingPending_tapped() async throws {
+        let button = try subject.inspect().find(asyncButton: "Show account setup onboarding again")
+        try await button.tap()
+        XCTAssertEqual(processor.effects.last, .markAccountSetupOnboardingPending)
+    }
+
+    /// Tapping the show Premium trial notices again button sends the correct effect.
+    @MainActor
+    func test_resetPremiumTrialNotices_tapped() async throws {
+        let button = try subject.inspect().find(asyncButton: "Show Premium trial notices again")
+        try await button.tap()
+        XCTAssertEqual(processor.effects.last, .resetPremiumTrialNotices)
     }
 
     /// Test that the refresh button sends the correct effect.

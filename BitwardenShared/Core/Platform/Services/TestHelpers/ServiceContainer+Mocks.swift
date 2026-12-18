@@ -3,6 +3,7 @@ import AuthenticatorBridgeKitMocks
 import BitwardenKit
 import BitwardenKitMocks
 import BitwardenSdk
+import BitwardenSdkMocks
 import Networking
 import TestHelpers
 
@@ -22,6 +23,7 @@ extension ServiceContainer {
         authService: AuthService = MockAuthService(),
         authenticatorSyncService: AuthenticatorSyncService = MockAuthenticatorSyncService(),
         autofillCredentialService: AutofillCredentialService = MockAutofillCredentialService(),
+        autofillPromptService: AutofillPromptService = MockAutofillPromptService(),
         billingRepository: BillingRepository = MockBillingRepository(),
         billingService: BillingService = MockBillingService(),
         biometricsRepository: BiometricsRepository = MockBiometricsRepository(),
@@ -33,8 +35,9 @@ extension ServiceContainer {
         clientCertificateService: ClientCertificateService = MockClientCertificateService(),
         clientService: ClientService = MockClientService(),
         configService: ConfigService = MockConfigService(),
+        deviceAPIService: DeviceAPIService? = nil,
         deviceAuthKeyService: DeviceAuthKeyService = MockDeviceAuthKeyService(),
-        environmentService: EnvironmentService = MockEnvironmentService(),
+        environmentService: EnvironmentService = MockEnvironmentService.withDefaults(),
         errorReportBuilder: ErrorReportBuilder = MockErrorReportBuilder(),
         errorReporter: ErrorReporter = MockErrorReporter(),
         eventService: EventService = MockEventService(),
@@ -42,6 +45,7 @@ extension ServiceContainer {
         exportVaultService: ExportVaultService = MockExportVaultService(),
         fido2CredentialStore: Fido2CredentialStore = MockFido2CredentialStore(),
         fido2UserInterfaceHelper: Fido2UserInterfaceHelper = MockFido2UserInterfaceHelper(),
+        fillAssistRepository: FillAssistRepository = MockFillAssistRepository(),
         flightRecorder: FlightRecorder = MockFlightRecorder(),
         generatorRepository: GeneratorRepository = MockGeneratorRepository(),
         importCiphersRepository: ImportCiphersRepository = MockImportCiphersRepository(),
@@ -56,13 +60,14 @@ extension ServiceContainer {
         pasteboardService: PasteboardService = MockPasteboardService(),
         pendingAppIntentActionMediator: PendingAppIntentActionMediator = MockPendingAppIntentActionMediator(),
         policyService: PolicyService = MockPolicyService(),
+        premiumStatusService: PremiumStatusService = MockPremiumStatusService.withDefaults(),
         notificationCenterService: NotificationCenterService = MockNotificationCenterService(),
         rehydrationHelper: RehydrationHelper = MockRehydrationHelper(),
         reviewPromptService: ReviewPromptService = MockReviewPromptService(),
         searchProcessorMediatorFactory: SearchProcessorMediatorFactory? = nil,
-        sendRepository: SendRepository = MockSendRepository(),
+        sendRepository: BitwardenShared.SendRepository = MockSendRepository(),
         // swiftlint:disable:next line_length
-        serverCommunicationConfigAPIService: ServerCommunicationConfigAPIService = MockServerCommunicationConfigAPIService(),
+        serverCommunicationConfigAPIService: ServerCommunicationConfigAPIService = MockServerCommunicationConfigAPIService.withDefaults(),
         // swiftlint:disable:next line_length
         serverCommunicationConfigClientSingleton: ServerCommunicationConfigClientSingleton = MockServerCommunicationConfigClientSingleton(),
         settingsRepository: SettingsRepository = MockSettingsRepository(),
@@ -76,7 +81,7 @@ extension ServiceContainer {
         trustDeviceService: TrustDeviceService = MockTrustDeviceService(),
         tokenService: TokenService = MockTokenService(),
         totpExpirationManagerFactory: TOTPExpirationManagerFactory = MockTOTPExpirationManagerFactory(),
-        totpService: TOTPService = MockTOTPService(),
+        totpService: TOTPService = MockTOTPService.withDefaults(),
         twoStepLoginService: TwoStepLoginService = MockTwoStepLoginService(),
         userSessionStateService: UserSessionStateService = MockUserSessionStateService(),
         userVerificationHelperFactory: UserVerificationHelperFactory = MockUserVerificationHelperFactory(),
@@ -95,11 +100,12 @@ extension ServiceContainer {
             actualSearchProcessorMediatorFactory = factoryMock
         }
 
+        let apiService = APIService(
+            client: httpClient,
+            environmentService: environmentService,
+        )
         return ServiceContainer(
-            apiService: APIService(
-                client: httpClient,
-                environmentService: environmentService,
-            ),
+            apiService: apiService,
             appContextHelper: appContextHelper,
             appIDService: AppIDService(appIDSettingsStore: appIDSettingsStore),
             appInfoService: appInfoService,
@@ -110,6 +116,7 @@ extension ServiceContainer {
             authService: authService,
             authenticatorSyncService: authenticatorSyncService,
             autofillCredentialService: autofillCredentialService,
+            autofillPromptService: autofillPromptService,
             billingRepository: billingRepository,
             billingService: billingService,
             biometricsRepository: biometricsRepository,
@@ -121,6 +128,7 @@ extension ServiceContainer {
             clientCertificateService: clientCertificateService,
             clientService: clientService,
             configService: configService,
+            deviceAPIService: deviceAPIService ?? apiService,
             deviceAuthKeyService: deviceAuthKeyService,
             environmentService: environmentService,
             errorReportBuilder: errorReportBuilder,
@@ -130,6 +138,7 @@ extension ServiceContainer {
             exportVaultService: exportVaultService,
             fido2CredentialStore: fido2CredentialStore,
             fido2UserInterfaceHelper: fido2UserInterfaceHelper,
+            fillAssistRepository: fillAssistRepository,
             flightRecorder: flightRecorder,
             generatorRepository: generatorRepository,
             importCiphersRepository: importCiphersRepository,
@@ -144,6 +153,7 @@ extension ServiceContainer {
             pasteboardService: pasteboardService,
             pendingAppIntentActionMediator: pendingAppIntentActionMediator,
             policyService: policyService,
+            premiumStatusService: premiumStatusService,
             rehydrationHelper: rehydrationHelper,
             reviewPromptService: reviewPromptService,
             searchProcessorMediatorFactory: actualSearchProcessorMediatorFactory,

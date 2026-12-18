@@ -4,6 +4,7 @@ import BitwardenSdk
 import Networking
 
 @testable import AuthenticatorShared
+@testable import AuthenticatorSharedMocks
 
 extension ServiceContainer {
     static func withMocks(
@@ -16,7 +17,7 @@ extension ServiceContainer {
         cameraService: CameraService = MockCameraService(),
         clientService: ClientService = MockClientService(),
         configService: ConfigService = MockConfigService(),
-        environmentService: EnvironmentService = MockEnvironmentService(),
+        environmentService: EnvironmentService = MockEnvironmentService.withDefaults(),
         cryptographyService: CryptographyService = MockCryptographyService(),
         errorReportBuilder: ErrorReportBuilder = MockErrorReportBuilder(),
         errorReporter: ErrorReporter = MockErrorReporter(),
@@ -32,6 +33,7 @@ extension ServiceContainer {
         stateService: StateService = MockStateService(),
         timeProvider: TimeProvider = MockTimeProvider(.currentTime),
         totpExpirationManagerFactory: TOTPExpirationManagerFactory = MockTOTPExpirationManagerFactory(),
+        totpItemDisplayStateService: TOTPItemDisplayStateService = MockTOTPItemDisplayStateService(),
         totpService: TOTPService = MockTOTPService(),
     ) -> ServiceContainer {
         ServiceContainer(
@@ -59,6 +61,7 @@ extension ServiceContainer {
             stateService: stateService,
             timeProvider: timeProvider,
             totpExpirationManagerFactory: totpExpirationManagerFactory,
+            totpItemDisplayStateService: totpItemDisplayStateService,
             totpService: totpService,
         )
     }

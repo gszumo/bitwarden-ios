@@ -1,6 +1,7 @@
 import BitwardenKit
 import BitwardenKitMocks
 import BitwardenSdk
+import BitwardenSdkMocks
 import SwiftUI
 import TestHelpers
 import XCTest
@@ -14,15 +15,19 @@ class AuthRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_bo
 
     var accountAPIService: APIService!
     var appContextHelper: MockAppContextHelper!
+    var appIDSettingsStore: MockAppIDSettingsStore!
     var authService: MockAuthService!
     var biometricsRepository: MockBiometricsRepository!
     var changeKdfService: MockChangeKdfService!
     var client: MockHTTPClient!
     var clientCertificateService: MockClientCertificateService!
+    var clientRegistration: MockRegistrationClientProtocol!
     var clientService: MockClientService!
     var configService: MockConfigService!
     var environmentService: MockEnvironmentService!
+    var environmentStateService: MockEnvironmentStateService!
     var errorReporter: MockErrorReporter!
+    var fillAssistRepository: MockFillAssistRepository!
     var flightRecorder: MockFlightRecorder!
     var keyConnectorService: MockKeyConnectorService!
     var keychainService: MockKeychainRepository!
@@ -30,7 +35,9 @@ class AuthRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_bo
     var policyService: MockPolicyService!
     var subject: DefaultAuthRepository!
     var stateService: MockStateService!
+    var syncService: MockSyncService!
     var trustDeviceService: MockTrustDeviceService!
+    var unlockKeyMaintenanceService: MockUnlockKeyMaintenanceService!
     var userSessionStateService: MockUserSessionStateService!
     var vaultTimeoutService: MockVaultTimeoutService!
 
@@ -92,10 +99,11 @@ class AuthRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_bo
 
     // MARK: Setup & Teardown
 
-    override func setUp() {
+    override func setUp() { // swiftlint:disable:this function_body_length
         super.setUp()
 
         appContextHelper = MockAppContextHelper()
+        appIDSettingsStore = MockAppIDSettingsStore()
         client = MockHTTPClient()
         clientService = MockClientService()
         accountAPIService = APIService(client: client)
@@ -103,27 +111,42 @@ class AuthRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_bo
         biometricsRepository = MockBiometricsRepository()
         changeKdfService = MockChangeKdfService()
         clientCertificateService = MockClientCertificateService()
+        clientRegistration = MockRegistrationClientProtocol()
         configService = MockConfigService()
-        environmentService = MockEnvironmentService()
+        environmentService = MockEnvironmentService.withDefaults()
+        environmentStateService = MockEnvironmentStateService()
         errorReporter = MockErrorReporter()
+        fillAssistRepository = MockFillAssistRepository()
         flightRecorder = MockFlightRecorder()
         keyConnectorService = MockKeyConnectorService()
         keychainService = MockKeychainRepository()
         organizationService = MockOrganizationService()
         policyService = MockPolicyService()
         stateService = MockStateService()
+        syncService = MockSyncService()
         trustDeviceService = MockTrustDeviceService()
+        unlockKeyMaintenanceService = MockUnlockKeyMaintenanceService()
         userSessionStateService = MockUserSessionStateService()
         vaultTimeoutService = MockVaultTimeoutService()
 
         biometricsRepository.getBiometricUnlockStatusReturnValue = .notAvailable
         biometricsRepository.getUserAuthKeyReturnValue = "UserAuthKey"
+        clientService.mockAuth.hashPasswordReturnValue = "hash password"
+        clientService.mockAuth.makeRegisterKeysReturnValue = RegisterKeyResponse(
+            masterPasswordHash: "masterPasswordHash",
+            encryptedUserKey: "encryptedUserKey",
+            keys: RsaKeyPair(public: "public", private: "private"),
+        )
+        clientService.mockAuth.registrationReturnValue = clientRegistration
+        clientRegistration.postKeysForJitPasswordRegistrationReturnValue = .fixture()
+        configService.featureFlagsBool[.accountEncryptionV2JITPassword] = true
         userSessionStateService.getVaultTimeoutReturnValue = .fifteenMinutes
         userSessionStateService.getUnsuccessfulUnlockAttemptsReturnValue = 0
 
         subject = DefaultAuthRepository(
             accountAPIService: accountAPIService,
             appContextHelper: appContextHelper,
+            appIDService: AppIDService(appIDSettingsStore: appIDSettingsStore),
             authService: authService,
             biometricsRepository: biometricsRepository,
             changeKdfService: changeKdfService,
@@ -131,7 +154,9 @@ class AuthRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_bo
             clientService: clientService,
             configService: configService,
             environmentService: environmentService,
+            environmentStateService: environmentStateService,
             errorReporter: errorReporter,
+            fillAssistRepository: fillAssistRepository,
             flightRecorder: flightRecorder,
             keychainService: keychainService,
             keyConnectorService: keyConnectorService,
@@ -140,7 +165,9 @@ class AuthRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_bo
             organizationUserAPIService: APIService(client: client),
             policyService: policyService,
             stateService: stateService,
+            syncService: syncService,
             trustDeviceService: trustDeviceService,
+            unlockKeyMaintenanceService: unlockKeyMaintenanceService,
             userSessionStateService: userSessionStateService,
             vaultTimeoutService: vaultTimeoutService,
         )
@@ -151,20 +178,26 @@ class AuthRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_bo
 
         accountAPIService = nil
         appContextHelper = nil
+        appIDSettingsStore = nil
         authService = nil
         biometricsRepository = nil
         changeKdfService = nil
         client = nil
         clientCertificateService = nil
+        clientRegistration = nil
         clientService = nil
         configService = nil
         environmentService = nil
+        environmentStateService = nil
         errorReporter = nil
+        fillAssistRepository = nil
         keychainService = nil
         organizationService = nil
         policyService = nil
         subject = nil
         stateService = nil
+        syncService = nil
+        unlockKeyMaintenanceService = nil
         vaultTimeoutService = nil
     }
 
@@ -224,7 +257,8 @@ class AuthRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_bo
         XCTAssertFalse(result)
     }
 
-    /// `.clearPins()` clears the user's pins.
+    /// `.clearPins()` clears the user's legacy pins when the `sdkManagedPinUnlock` feature flag
+    /// is disabled.
     func test_clearPins() async throws {
         stateService.activeAccount = Account.fixture()
         let userId = Account.fixture().profile.userId
@@ -237,10 +271,69 @@ class AuthRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_bo
         XCTAssertNil(stateService.pinProtectedUserKeyValue[userId])
         XCTAssertNil(stateService.encryptedPinByUserId[userId])
         XCTAssertNil(stateService.accountVolatileData[userId]?.pinProtectedUserKey)
+        XCTAssertFalse(clientService.mockUserCryptoManagement.mockPinSettings.unsetPinCalled)
+    }
+
+    /// `.clearPins()` clears the SDK-managed PIN state when the `sdkManagedPinUnlock` feature
+    /// flag is enabled. The legacy PIN-protected user key is cleared by the SDK state bridge when
+    /// the SDK clears the persistent PIN envelope, which isn't exercised with the mocked SDK.
+    func test_clearPins_sdkManagedPinUnlock() async throws {
+        configService.featureFlagsBool[.sdkManagedPinUnlock] = true
+        stateService.activeAccount = Account.fixture()
+
+        try await subject.clearPins()
+
+        XCTAssertTrue(clientService.mockUserCryptoManagement.mockPinSettings.unsetPinCalled)
+        XCTAssertNil(clientService.mockUserCryptoManagementUserId)
+    }
+
+    /// `convertNewUserToKeyConnector()` converts a new user to key connector and unlocks the vault.
+    func test_convertNewUserToKeyConnector() async throws {
+        stateService.activeAccount = .fixture()
+        stateService.accountCryptographicStates["1"] = .fixtureV2()
+
+        try await subject.convertNewUserToKeyConnector(
+            keyConnectorURL: URL(string: "https://example.com")!,
+            orgIdentifier: "org-id",
+        )
+
+        XCTAssertTrue(keyConnectorService.convertNewUserToKeyConnectorCalled)
+        XCTAssertEqual(keyConnectorService.convertNewUserToKeyConnectorOrganizationId, "org-id")
+        XCTAssertEqual(
+            keyConnectorService.convertNewUserToKeyConnectorKeyConnectorUrl,
+            URL(string: "https://example.com"),
+        )
+        XCTAssertEqual(
+            clientService.mockCrypto.initializeUserCryptoReceivedReq,
+            InitUserCryptoRequest(
+                userId: "1",
+                kdfParams: KdfConfig().sdkKdf,
+                email: "user@bitwarden.com",
+                accountCryptographicState: .fixtureV2(),
+                method: .keyConnector(masterKey: "masterKey", userKey: "encryptedUserKey"),
+                upgradeToken: nil,
+            ),
+        )
+        XCTAssertTrue(vaultTimeoutService.unlockVaultHadUserInteraction)
+    }
+
+    /// `convertNewUserToKeyConnector()` throws if vault unlock fails after the conversion succeeds.
+    func test_convertNewUserToKeyConnector_unlockVaultError() async {
+        clientService.mockCrypto.initializeUserCryptoThrowableError = BitwardenTestError.example
+        stateService.activeAccount = .fixture()
+        stateService.accountCryptographicStates["1"] = .fixtureV2()
+
+        await assertAsyncThrows(error: BitwardenTestError.example) {
+            try await subject.convertNewUserToKeyConnector(
+                keyConnectorURL: URL(string: "https://example.com")!,
+                orgIdentifier: "org-id",
+            )
+        }
+        XCTAssertTrue(keyConnectorService.convertNewUserToKeyConnectorCalled)
     }
 
     /// `createNewSsoUser()` creates a new account for sso JIT user and trust device.
-    func test_createNewSsoUser_remember() async throws {
+    func test_createNewSsoUser_v1_remember() async throws {
         let registerTdeInput = RegisterTdeKeyResponse(
             privateKey: "privateKey",
             publicKey: "publicKey",
@@ -259,27 +352,20 @@ class AuthRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_bo
             .httpSuccess(testData: .setAccountKeys),
             .httpSuccess(testData: .emptyResponse),
         ]
-        clientService.mockAuth.makeRegisterTdeKeysResult = .success(registerTdeInput)
+        clientService.mockAuth.makeRegisterTdeKeysReturnValue = registerTdeInput
         trustDeviceService.trustDeviceWithExistingKeysResult = .success(())
 
         try await subject.createNewSsoUser(orgIdentifier: "Bitwarden", rememberDevice: true)
 
         XCTAssertEqual(trustDeviceService.trustDeviceWithExistingKeysValue, registerTdeInput.deviceKey)
-        XCTAssertEqual(clientService.mockAuth.makeRegisterTdeKeysEmail, "user@bitwarden.com")
-        XCTAssertEqual(clientService.mockAuth.makeRegisterTdeKeysOrgPublicKey, "MIIBIjAN...2QIDAQAB")
-        XCTAssertEqual(clientService.mockAuth.makeRegisterTdeKeysRememberDevice, true)
-        XCTAssertEqual(
-            stateService.accountEncryptionKeys["1"],
-            AccountEncryptionKeys(
-                accountKeys: nil,
-                encryptedPrivateKey: "privateKey",
-                encryptedUserKey: nil,
-            ),
-        )
+        XCTAssertEqual(clientService.mockAuth.makeRegisterTdeKeysReceivedArguments?.email, "user@bitwarden.com")
+        XCTAssertEqual(clientService.mockAuth.makeRegisterTdeKeysReceivedArguments?.orgPublicKey, "MIIBIjAN...2QIDAQAB")
+        XCTAssertEqual(clientService.mockAuth.makeRegisterTdeKeysReceivedArguments?.rememberDevice, true)
+        XCTAssertEqual(stateService.accountCryptographicStates["1"], .v1(privateKey: "privateKey"))
     }
 
     /// `createNewSsoUser()` creates a new account for sso JIT user and don't trust device.
-    func test_createNewSsoUser_notRemember() async throws {
+    func test_createNewSsoUser_v1_notRemember() async throws {
         let registerTdeInput = RegisterTdeKeyResponse(
             privateKey: "privateKey",
             publicKey: "publicKey",
@@ -298,25 +384,18 @@ class AuthRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_bo
             .httpSuccess(testData: .setAccountKeys),
             .httpSuccess(testData: .emptyResponse),
         ]
-        clientService.mockAuth.makeRegisterTdeKeysResult = .success(registerTdeInput)
+        clientService.mockAuth.makeRegisterTdeKeysReturnValue = registerTdeInput
 
         try await subject.createNewSsoUser(orgIdentifier: "Bitwarden", rememberDevice: false)
 
         XCTAssertNil(trustDeviceService.trustDeviceWithExistingKeysValue)
-        XCTAssertEqual(clientService.mockAuth.makeRegisterTdeKeysOrgPublicKey, "MIIBIjAN...2QIDAQAB")
-        XCTAssertEqual(clientService.mockAuth.makeRegisterTdeKeysRememberDevice, false)
-        XCTAssertEqual(
-            stateService.accountEncryptionKeys["1"],
-            AccountEncryptionKeys(
-                accountKeys: nil,
-                encryptedPrivateKey: "privateKey",
-                encryptedUserKey: nil,
-            ),
-        )
+        XCTAssertEqual(clientService.mockAuth.makeRegisterTdeKeysReceivedArguments?.orgPublicKey, "MIIBIjAN...2QIDAQAB")
+        XCTAssertEqual(clientService.mockAuth.makeRegisterTdeKeysReceivedArguments?.rememberDevice, false)
+        XCTAssertEqual(stateService.accountCryptographicStates["1"], .v1(privateKey: "privateKey"))
     }
 
     /// `createNewSsoUser()` stores the accountKeys from the setAccountKeys response.
-    func test_createNewSsoUser_withAccountKeys() async throws {
+    func test_createNewSsoUser_v1_withAccountKeys() async throws {
         let registerTdeInput = RegisterTdeKeyResponse(
             privateKey: "privateKey",
             publicKey: "publicKey",
@@ -335,20 +414,111 @@ class AuthRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_bo
             .httpSuccess(testData: .setAccountKeysWithAccountKeys),
             .httpSuccess(testData: .emptyResponse),
         ]
-        clientService.mockAuth.makeRegisterTdeKeysResult = .success(registerTdeInput)
+        clientService.mockAuth.makeRegisterTdeKeysReturnValue = registerTdeInput
         trustDeviceService.trustDeviceWithExistingKeysResult = .success(())
 
         try await subject.createNewSsoUser(orgIdentifier: "Bitwarden", rememberDevice: true)
 
         XCTAssertEqual(trustDeviceService.trustDeviceWithExistingKeysValue, registerTdeInput.deviceKey)
-        let storedKeys = stateService.accountEncryptionKeys["1"]
-        XCTAssertNotNil(storedKeys?.accountKeys)
-        XCTAssertEqual(
-            storedKeys?.accountKeys?.publicKeyEncryptionKeyPair.wrappedPrivateKey,
-            "mockWrappedPrivateKey",
+        XCTAssertEqual(stateService.accountCryptographicStates["1"], .v1(privateKey: "mockWrappedPrivateKey"))
+    }
+
+    /// `createNewSsoUser()` creates a new SSO JIT user account and trusts the device.
+    func test_createNewSsoUser_remember() async throws {
+        appIDSettingsStore.appID = "TEST_DEVICE_ID"
+        client.results = [
+            .httpSuccess(testData: .organizationAutoEnrollStatus),
+            .httpSuccess(testData: .organizationKeys),
+        ]
+        configService.featureFlagsBool[.accountEncryptionV2TDE] = true
+        stateService.activeAccount = Account.fixture()
+        let mockRegistrationClient = MockRegistrationClientProtocol()
+        mockRegistrationClient.postKeysForTdeRegistrationReturnValue = TdeRegistrationResponse(
+            accountCryptographicState: .fixtureV2(),
+            deviceKey: "DEVICE_KEY",
+            userKey: "USER_KEY",
         )
-        XCTAssertEqual(storedKeys?.encryptedPrivateKey, "privateKey")
-        XCTAssertNil(storedKeys?.encryptedUserKey)
+        clientService.mockAuth.registrationReturnValue = mockRegistrationClient
+
+        try await subject.createNewSsoUser(orgIdentifier: "Bitwarden", rememberDevice: true)
+
+        let request = try XCTUnwrap(mockRegistrationClient.postKeysForTdeRegistrationReceivedRequest)
+        XCTAssertEqual(request.orgId, "af0d946f-8a7c-41eb-af0e-4b2e4e9fb8f5")
+        XCTAssertEqual(request.orgPublicKey, "MIIBIjAN...2QIDAQAB")
+        XCTAssertEqual(request.userId, "1")
+        XCTAssertEqual(request.deviceIdentifier, "TEST_DEVICE_ID")
+        XCTAssertTrue(request.trustDevice)
+        XCTAssertEqual(stateService.accountCryptographicStates["1"], .fixtureV2())
+        XCTAssertEqual(keychainService.setDeviceKeyReceivedArguments?.value, "DEVICE_KEY")
+        XCTAssertEqual(keychainService.setDeviceKeyReceivedArguments?.userId, "1")
+        XCTAssertEqual(
+            clientService.mockCrypto.initializeUserCryptoReceivedReq,
+            InitUserCryptoRequest(
+                userId: "1",
+                kdfParams: Account.fixture().kdf.sdkKdf,
+                email: "user@bitwarden.com",
+                accountCryptographicState: .fixtureV2(),
+                method: .decryptedKey(decryptedUserKey: "USER_KEY"),
+                upgradeToken: nil,
+            ),
+        )
+    }
+
+    /// `createNewSsoUser()` creates a new SSO JIT user account without trusting the device.
+    func test_createNewSsoUser_notRemember() async throws {
+        appIDSettingsStore.appID = "TEST_DEVICE_ID"
+        client.results = [
+            .httpSuccess(testData: .organizationAutoEnrollStatus),
+            .httpSuccess(testData: .organizationKeys),
+        ]
+        configService.featureFlagsBool[.accountEncryptionV2TDE] = true
+        stateService.activeAccount = Account.fixture()
+        let mockRegistrationClient = MockRegistrationClientProtocol()
+        mockRegistrationClient.postKeysForTdeRegistrationReturnValue = TdeRegistrationResponse(
+            accountCryptographicState: .fixtureV2(),
+            deviceKey: "DEVICE_KEY",
+            userKey: "USER_KEY",
+        )
+        clientService.mockAuth.registrationReturnValue = mockRegistrationClient
+
+        try await subject.createNewSsoUser(orgIdentifier: "Bitwarden", rememberDevice: false)
+
+        let request = try XCTUnwrap(mockRegistrationClient.postKeysForTdeRegistrationReceivedRequest)
+        XCTAssertFalse(request.trustDevice)
+        XCTAssertEqual(stateService.accountCryptographicStates["1"], .fixtureV2())
+        XCTAssertFalse(keychainService.setDeviceKeyCalled)
+        XCTAssertEqual(
+            clientService.mockCrypto.initializeUserCryptoReceivedReq,
+            InitUserCryptoRequest(
+                userId: "1",
+                kdfParams: Account.fixture().kdf.sdkKdf,
+                email: "user@bitwarden.com",
+                accountCryptographicState: .fixtureV2(),
+                method: .decryptedKey(decryptedUserKey: "USER_KEY"),
+                upgradeToken: nil,
+            ),
+        )
+    }
+
+    /// `createNewSsoUser()` rethrows an error from the SDK registration call without storing any keys.
+    func test_createNewSsoUser_registrationError() async throws {
+        client.results = [
+            .httpSuccess(testData: .organizationAutoEnrollStatus),
+            .httpSuccess(testData: .organizationKeys),
+        ]
+        configService.featureFlagsBool[.accountEncryptionV2TDE] = true
+        stateService.activeAccount = Account.fixture()
+        let mockRegistrationClient = MockRegistrationClientProtocol()
+        mockRegistrationClient.postKeysForTdeRegistrationThrowableError = BitwardenTestError.example
+        clientService.mockAuth.registrationReturnValue = mockRegistrationClient
+
+        await assertAsyncThrows(error: BitwardenTestError.example) {
+            try await subject.createNewSsoUser(orgIdentifier: "Bitwarden", rememberDevice: true)
+        }
+
+        XCTAssertNil(stateService.accountCryptographicStates["1"])
+        XCTAssertFalse(keychainService.setDeviceKeyCalled)
+        XCTAssertFalse(clientService.mockCrypto.initializeUserCryptoCalled)
     }
 
     /// `deleteAccount()` deletes the active account and removes it from the state.
@@ -373,7 +543,11 @@ class AuthRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_bo
     func test_existingAccountUserId() async throws {
         environmentService.baseURL = try XCTUnwrap(EnvironmentURLData.defaultUS.base)
         stateService.activeAccount = .fixture(profile: .fixture(email: "user@bitwarden.com", userId: "1"))
-        stateService.environmentURLs["1"] = .defaultUS
+        let environmentURLsByUserId: [String: EnvironmentURLData] = ["1": .defaultUS]
+        environmentStateService.getEnvironmentURLsClosure = { userId in
+            guard let userId else { throw StateServiceError.noActiveAccount }
+            return environmentURLsByUserId[userId]
+        }
         stateService.isAuthenticated["1"] = true
         stateService.userIds = ["1"]
 
@@ -386,7 +560,7 @@ class AuthRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_bo
     func test_existingAccountUserId_getEnvironmentURLsError() async throws {
         environmentService.baseURL = try XCTUnwrap(EnvironmentURLData.defaultUS.base)
         stateService.activeAccount = .fixture(profile: .fixture(email: "user@bitwarden.com", userId: "1"))
-        stateService.environmentURLsError = StateServiceError.noAccounts
+        environmentStateService.getEnvironmentURLsThrowableError = StateServiceError.noAccounts
         stateService.isAuthenticated["1"] = true
         stateService.userIds = ["1"]
 
@@ -399,7 +573,11 @@ class AuthRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_bo
     func test_existingAccountUserId_isAuthenticatedError() async throws {
         environmentService.baseURL = try XCTUnwrap(EnvironmentURLData.defaultUS.base)
         stateService.activeAccount = .fixture(profile: .fixture(email: "user@bitwarden.com", userId: "1"))
-        stateService.environmentURLs["1"] = .defaultUS
+        let environmentURLsByUserId: [String: EnvironmentURLData] = ["1": .defaultUS]
+        environmentStateService.getEnvironmentURLsClosure = { userId in
+            guard let userId else { throw StateServiceError.noActiveAccount }
+            return environmentURLsByUserId[userId]
+        }
         stateService.isAuthenticatedError = BitwardenTestError.example
         stateService.userIds = ["1"]
 
@@ -414,7 +592,11 @@ class AuthRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_bo
     func test_existingAccountUserId_matchingAccountDifferentBaseURL() async throws {
         environmentService.baseURL = try XCTUnwrap(EnvironmentURLData.defaultEU.base)
         stateService.activeAccount = .fixture(profile: .fixture(email: "user@bitwarden.com", userId: "1"))
-        stateService.environmentURLs["1"] = .defaultUS
+        let environmentURLsByUserId: [String: EnvironmentURLData] = ["1": .defaultUS]
+        environmentStateService.getEnvironmentURLsClosure = { userId in
+            guard let userId else { throw StateServiceError.noActiveAccount }
+            return environmentURLsByUserId[userId]
+        }
         stateService.isAuthenticated["1"] = true
         stateService.userIds = ["1"]
 
@@ -427,8 +609,14 @@ class AuthRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_bo
     /// there are multiple matches for the user's email.
     func test_existingAccountUserId_multipleMatching() async throws {
         stateService.activeAccount = .fixture(profile: .fixture(email: "user@bitwarden.com", userId: "1"))
-        stateService.environmentURLs["1"] = .defaultUS
-        stateService.environmentURLs["2"] = .defaultEU
+        let environmentURLsByUserId: [String: EnvironmentURLData] = [
+            "1": .defaultUS,
+            "2": .defaultEU,
+        ]
+        environmentStateService.getEnvironmentURLsClosure = { userId in
+            guard let userId else { throw StateServiceError.noActiveAccount }
+            return environmentURLsByUserId[userId]
+        }
         stateService.isAuthenticated["1"] = true
         stateService.isAuthenticated["2"] = true
         stateService.userIds = ["1", "2"]
@@ -447,7 +635,11 @@ class AuthRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_bo
     func test_existingAccountUserId_notAuthenticated() async throws {
         environmentService.baseURL = try XCTUnwrap(EnvironmentURLData.defaultUS.base)
         stateService.activeAccount = .fixture(profile: .fixture(email: "user@bitwarden.com", userId: "1"))
-        stateService.environmentURLs["1"] = .defaultUS
+        let environmentURLsByUserId: [String: EnvironmentURLData] = ["1": .defaultUS]
+        environmentStateService.getEnvironmentURLsClosure = { userId in
+            guard let userId else { throw StateServiceError.noActiveAccount }
+            return environmentURLsByUserId[userId]
+        }
         stateService.isAuthenticated["1"] = false
         stateService.userIds = ["1"]
 
@@ -465,6 +657,7 @@ class AuthRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_bo
 
     /// `allowBioMetricUnlock(:)` throws an error if required.
     func test_allowBioMetricUnlock_biometricsRepositoryError() async throws {
+        clientService.mockCrypto.getUserEncryptionKeyReturnValue = "USER_ENCRYPTION_KEY"
         biometricsRepository.setBiometricUnlockKeyThrowableError = BiometricsServiceError.setAuthKeyFailed
         await assertAsyncThrows(error: BiometricsServiceError.setAuthKeyFailed) {
             try await subject.allowBioMetricUnlock(true)
@@ -475,7 +668,7 @@ class AuthRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_bo
     func test_allowBioMetricUnlock_cryptoError() async throws {
         biometricsRepository.setBiometricUnlockKeyThrowableError = nil
         struct ClientError: Error, Equatable {}
-        clientService.mockCrypto.getUserEncryptionKeyResult = .failure(ClientError())
+        clientService.mockCrypto.getUserEncryptionKeyThrowableError = ClientError()
         await assertAsyncThrows(error: ClientError()) {
             try await subject.allowBioMetricUnlock(true)
         }
@@ -486,7 +679,7 @@ class AuthRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_bo
         stateService.activeAccount = .fixture()
         biometricsRepository.setBiometricUnlockKeyThrowableError = nil
         let key = "userKey"
-        clientService.mockCrypto.getUserEncryptionKeyResult = .success(key)
+        clientService.mockCrypto.getUserEncryptionKeyReturnValue = key
         try await subject.allowBioMetricUnlock(true)
         XCTAssertEqual(biometricsRepository.setBiometricUnlockKeyReceivedArguments?.authKey, key)
     }
@@ -496,7 +689,7 @@ class AuthRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_bo
         stateService.activeAccount = .fixture()
         biometricsRepository.setBiometricUnlockKeyThrowableError = nil
         let key = "userKey"
-        clientService.mockCrypto.getUserEncryptionKeyResult = .success(key)
+        clientService.mockCrypto.getUserEncryptionKeyReturnValue = key
         try await subject.allowBioMetricUnlock(false)
         XCTAssertNil(biometricsRepository.setBiometricUnlockKeyReceivedArguments?.authKey)
     }
@@ -504,7 +697,7 @@ class AuthRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_bo
     /// `allowBioMetricUnlock(:)` throws an error if required.
     func test_allowBioMetricUnlock_false_success_biometricsRepositoryError() async throws {
         biometricsRepository.setBiometricUnlockKeyThrowableError = nil
-        clientService.mockCrypto.getUserEncryptionKeyResult = .failure(BiometricsServiceError.getAuthKeyFailed)
+        clientService.mockCrypto.getUserEncryptionKeyThrowableError = BiometricsServiceError.getAuthKeyFailed
         try await subject.allowBioMetricUnlock(false)
         XCTAssertNil(biometricsRepository.setBiometricUnlockKeyReceivedArguments?.authKey)
     }
@@ -1179,17 +1372,14 @@ class AuthRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_bo
     /// `getFingerprintPhrase()` gets the account's fingerprint phrase.
     func test_getFingerprintPhrase() async throws {
         let account = Account.fixture()
+        clientService.mockPlatform.userFingerprintReturnValue = "fingerprint"
         stateService.accounts = [account]
         _ = try await subject.setActiveAccount(userId: account.profile.userId)
-        try await stateService.setAccountEncryptionKeys(AccountEncryptionKeys(
-            accountKeys: nil,
-            encryptedPrivateKey: "PRIVATE_KEY",
-            encryptedUserKey: "USER_KEY",
-        ))
+        try await stateService.setAccountCryptographicState(.v1(privateKey: "PRIVATE_KEY"))
 
         let phrase = try await subject.getFingerprintPhrase()
-        XCTAssertEqual(clientService.mockPlatform.fingerprintMaterialString, account.profile.userId)
-        XCTAssertEqual(try clientService.mockPlatform.fingerprintResult.get(), phrase)
+        XCTAssertEqual(clientService.mockPlatform.userFingerprintReceivedFingerprintMaterial, account.profile.userId)
+        XCTAssertEqual(phrase, "fingerprint")
     }
 
     /// `getFingerprintPhrase()` throws an error if there is no active account.
@@ -1453,20 +1643,12 @@ class AuthRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_bo
         XCTAssertEqual(value, .never)
     }
 
-    /// `setMasterPassword()` sets the user's master password, saves their encryption keys and
+    /// `setMasterPassword()` sets a JIT user's master password, saves their encryption keys and
     /// unlocks the vault.
-    func test_setMasterPassword() async throws { // swiftlint:disable:this function_body_length
-        let account = Account.fixture(profile: .fixture(
-            userDecryptionOptions: UserDecryptionOptions(
-                hasMasterPassword: true,
-                masterPasswordUnlock: .fixture(),
-                keyConnectorOption: nil,
-                trustedDeviceOption: nil,
-            ),
-        ))
-        client.result = .httpSuccess(testData: .emptyResponse)
-        // Account encryption keys don't exist until after a MP has been set for non-TDE users.
-        stateService.accountEncryptionKeys["1"] = nil
+    func test_setMasterPassword_JIT() async throws {
+        let account = Account.fixture()
+        client.result = .httpSuccess(testData: .organizationKeys)
+        stateService.accountCryptographicStates["1"] = nil
         stateService.activeAccount = account
 
         try await subject.setMasterPassword(
@@ -1477,32 +1659,124 @@ class AuthRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_bo
             resetPasswordAutoEnroll: false,
         )
 
-        XCTAssertEqual(clientService.mockAuth.makeRegisterKeysKdf, account.kdf.sdkKdf)
-        XCTAssertEqual(clientService.mockAuth.makeRegisterKeysEmail, account.profile.email)
-        XCTAssertEqual(clientService.mockAuth.makeRegisterKeysPassword, "NEW_PASSWORD")
+        XCTAssertEqual(
+            clientRegistration.postKeysForJitPasswordRegistrationReceivedRequest,
+            JitMasterPasswordRegistrationRequest(
+                orgId: "1234",
+                orgPublicKey: "MIIBIjAN...2QIDAQAB",
+                organizationSsoIdentifier: "ORG_ID",
+                userId: "1",
+                salt: "user@bitwarden.com",
+                masterPassword: "NEW_PASSWORD",
+                masterPasswordHint: "HINT",
+                resetPasswordEnroll: false,
+            ),
+        )
 
-        XCTAssertEqual(clientService.mockAuth.hashPasswordEmail, account.profile.email)
-        XCTAssertEqual(clientService.mockAuth.hashPasswordKdfParams, account.kdf.sdkKdf)
-        XCTAssertEqual(clientService.mockAuth.hashPasswordPassword, "NEW_PASSWORD")
-        XCTAssertEqual(clientService.mockAuth.hashPasswordPurpose, .serverAuthorization)
+        XCTAssertEqual(stateService.accountCryptographicStates["1"], .fixtureV2())
+        XCTAssertEqual(stateService.userHasMasterPassword["1"], true)
+
+        XCTAssertEqual(
+            clientService.mockCrypto.initializeUserCryptoReceivedReq,
+            InitUserCryptoRequest(
+                userId: "1",
+                kdfParams: account.kdf.sdkKdf,
+                email: account.profile.email,
+                accountCryptographicState: .fixtureV2(),
+                method: .decryptedKey(decryptedUserKey: "USER_KEY"),
+                upgradeToken: nil,
+            ),
+        )
+
+        // The SDK handles server-side calls; only the org public key GET should be made.
+        let requests = client.requests
+        XCTAssertEqual(requests.count, 1)
+        XCTAssertEqual(requests[0].url.absoluteString, "https://example.com/api/organizations/1234/public-key")
+        XCTAssertNil(clientService.mockAuth.makeRegisterKeysReceivedArguments?.email)
+    }
+
+    /// `setMasterPassword()` passes `resetPasswordEnroll: true` when enrollment is requested for a JIT user.
+    func test_setMasterPassword_JIT_resetPasswordEnroll() async throws {
+        let account = Account.fixture()
+        client.result = .httpSuccess(testData: .organizationKeys)
+        stateService.accountCryptographicStates["1"] = nil
+        stateService.activeAccount = account
+
+        try await subject.setMasterPassword(
+            "NEW_PASSWORD",
+            masterPasswordHint: "",
+            organizationId: "1234",
+            organizationIdentifier: "ORG_ID",
+            resetPasswordAutoEnroll: true,
+        )
+
+        XCTAssertEqual(
+            clientRegistration.postKeysForJitPasswordRegistrationReceivedRequest?.resetPasswordEnroll,
+            true,
+        )
+        // Empty hint is converted to nil.
+        XCTAssertNil(
+            clientRegistration.postKeysForJitPasswordRegistrationReceivedRequest?.masterPasswordHint,
+        )
+
+        // SDK handles enrollment — no separate enrollment API call, only the org keys GET.
+        let requests = client.requests
+        XCTAssertEqual(requests.count, 1)
+        XCTAssertEqual(requests[0].url.absoluteString, "https://example.com/api/organizations/1234/public-key")
+    }
+
+    /// `setMasterPassword()` sets the user's master password using the JIT v1 path, saves their
+    /// encryption keys and unlocks the vault.
+    func test_setMasterPassword_JIT_v1() async throws { // swiftlint:disable:this function_body_length
+        let account = Account.fixture(profile: .fixture(
+            userDecryptionOptions: UserDecryptionOptions(
+                hasMasterPassword: true,
+                masterPasswordUnlock: .fixture(),
+                keyConnectorOption: nil,
+                trustedDeviceOption: nil,
+            ),
+        ))
+        client.result = .httpSuccess(testData: .emptyResponse)
+        configService.featureFlagsBool[.accountEncryptionV2JITPassword] = false
+        // Account encryption keys don't exist until after a MP has been set for non-TDE users.
+        stateService.accountCryptographicStates["1"] = nil
+        stateService.activeAccount = account
+
+        try await subject.setMasterPassword(
+            "NEW_PASSWORD",
+            masterPasswordHint: "HINT",
+            organizationId: "1234",
+            organizationIdentifier: "ORG_ID",
+            resetPasswordAutoEnroll: false,
+        )
+
+        XCTAssertEqual(clientService.mockAuth.makeRegisterKeysReceivedArguments?.kdf, account.kdf.sdkKdf)
+        XCTAssertEqual(clientService.mockAuth.makeRegisterKeysReceivedArguments?.email, account.profile.email)
+        XCTAssertEqual(clientService.mockAuth.makeRegisterKeysReceivedArguments?.password, "NEW_PASSWORD")
+
+        XCTAssertEqual(clientService.mockAuth.hashPasswordReceivedArguments?.email, account.profile.email)
+        XCTAssertEqual(clientService.mockAuth.hashPasswordReceivedArguments?.kdfParams, account.kdf.sdkKdf)
+        XCTAssertEqual(clientService.mockAuth.hashPasswordReceivedArguments?.password, "NEW_PASSWORD")
+        XCTAssertEqual(clientService.mockAuth.hashPasswordReceivedArguments?.purpose, .serverAuthorization)
 
         let requests = client.requests
         XCTAssertEqual(requests.count, 1)
 
         XCTAssertEqual(requests[0].url.absoluteString, "https://example.com/api/accounts/set-password")
 
+        XCTAssertEqual(stateService.accountCryptographicStates["1"], .v1(privateKey: "private"))
+        XCTAssertEqual(stateService.userHasMasterPassword["1"], true)
         XCTAssertEqual(
-            stateService.accountEncryptionKeys["1"],
-            AccountEncryptionKeys(
-                accountKeys: nil,
-                encryptedPrivateKey: "private",
-                encryptedUserKey: "encryptedUserKey",
+            stateService.masterPasswordUnlockByUserId["1"],
+            MasterPasswordUnlockResponseModel(
+                kdf: KdfConfig(kdfType: .pbkdf2sha256, iterations: Constants.pbkdf2Iterations),
+                masterKeyEncryptedUserKey: "encryptedUserKey",
+                salt: "user@bitwarden.com",
             ),
         )
-        XCTAssertEqual(stateService.userHasMasterPassword["1"], true)
 
         XCTAssertEqual(
-            clientService.mockCrypto.initializeUserCryptoRequest,
+            clientService.mockCrypto.initializeUserCryptoReceivedReq,
             InitUserCryptoRequest(
                 userId: "1",
                 kdfParams: account.kdf.sdkKdf,
@@ -1521,15 +1795,11 @@ class AuthRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_bo
         )
     }
 
-    /// `setMasterPassword()` throws an error if one occurs.
-    func test_setMasterPassword_error() async {
-        clientService.mockCrypto.makeUpdatePasswordResult = .failure(BitwardenTestError.example)
+    /// `setMasterPassword()` throws an error if one occurs for a TDE user.
+    func test_setMasterPassword_TDE_error() async {
+        clientService.mockCrypto.makeUpdatePasswordThrowableError = BitwardenTestError.example
         stateService.activeAccount = Account.fixtureWithTdeNoPassword()
-        stateService.accountEncryptionKeys["1"] = AccountEncryptionKeys(
-            accountKeys: .fixture(),
-            encryptedPrivateKey: "PRIVATE_KEY",
-            encryptedUserKey: "KEY",
-        )
+        stateService.accountCryptographicStates["1"] = .v1(privateKey: "PRIVATE_KEY")
 
         await assertAsyncThrows(error: BitwardenTestError.example) {
             try await subject.setMasterPassword(
@@ -1542,22 +1812,20 @@ class AuthRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_bo
         }
     }
 
-    /// `setMasterPassword()` sets the user's master password, saves their encryption keys, enrolls
+    /// `setMasterPassword()` sets a TDE user's master password, saves their encryption keys, enrolls
     /// the user in password reset and unlocks the vault.
-    func test_setMasterPassword_resetPasswordEnrollment() async throws {
+    func test_setMasterPassword_TDE_resetPasswordEnrollment() async throws {
         client.results = [
             .httpSuccess(testData: .emptyResponse),
             .httpSuccess(testData: .organizationKeys),
             .httpSuccess(testData: .emptyResponse),
         ]
-        clientService.mockCrypto.makeUpdatePasswordResult = .success(
-            UpdatePasswordResponse(passwordHash: "NEW_PASSWORD_HASH", newKey: "NEW_KEY"),
+        clientService.mockCrypto.enrollAdminPasswordResetReturnValue = "RESET_PASSWORD_KEY"
+        clientService.mockCrypto.makeUpdatePasswordReturnValue = UpdatePasswordResponse(
+            passwordHash: "NEW_PASSWORD_HASH",
+            newKey: "NEW_KEY",
         )
-        stateService.accountEncryptionKeys["1"] = AccountEncryptionKeys(
-            accountKeys: .fixture(),
-            encryptedPrivateKey: "PRIVATE_KEY",
-            encryptedUserKey: "KEY",
-        )
+        stateService.accountCryptographicStates["1"] = .v1(privateKey: "PRIVATE_KEY")
         stateService.activeAccount = Account.fixtureWithTDE()
 
         try await subject.setMasterPassword(
@@ -1568,18 +1836,22 @@ class AuthRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_bo
             resetPasswordAutoEnroll: true,
         )
 
-        XCTAssertEqual(clientService.mockCrypto.makeUpdatePasswordNewPassword, "NEW_PASSWORD")
+        XCTAssertEqual(clientService.mockCrypto.makeUpdatePasswordReceivedNewPassword, "NEW_PASSWORD")
         XCTAssertEqual(
-            stateService.accountEncryptionKeys["1"],
-            AccountEncryptionKeys(
-                accountKeys: .fixture(),
-                encryptedPrivateKey: "PRIVATE_KEY",
-                encryptedUserKey: "NEW_KEY",
-            ),
+            stateService.accountCryptographicStates["1"],
+            .v1(privateKey: "PRIVATE_KEY"),
         )
         XCTAssertEqual(stateService.userHasMasterPassword["1"], true)
+        XCTAssertEqual(
+            stateService.masterPasswordUnlockByUserId["1"],
+            MasterPasswordUnlockResponseModel(
+                kdf: KdfConfig(kdfType: .pbkdf2sha256, iterations: Constants.pbkdf2Iterations),
+                masterKeyEncryptedUserKey: "NEW_KEY",
+                salt: "user@bitwarden.com",
+            ),
+        )
 
-        XCTAssertEqual(clientService.mockCrypto.enrollAdminPasswordPublicKey, "MIIBIjAN...2QIDAQAB")
+        XCTAssertEqual(clientService.mockCrypto.enrollAdminPasswordResetReceivedPublicKey, "MIIBIjAN...2QIDAQAB")
 
         let requests = client.requests
         XCTAssertEqual(requests.count, 3)
@@ -1598,20 +1870,17 @@ class AuthRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_bo
         )
     }
 
-    /// `setMasterPassword()` sets the user's master password, saves their encryption keys and
+    /// `setMasterPassword()` sets a TDE user's master password, saves their encryption keys and
     /// unlocks the vault.
-    func test_setMasterPassword_TDE() async throws { // swiftlint:disable:this function_body_length
+    func test_setMasterPassword_TDE() async throws {
         var account = Account.fixtureWithTDE()
         account.profile.userDecryptionOptions?.masterPasswordUnlock = .fixture()
         client.result = .httpSuccess(testData: .emptyResponse)
-        clientService.mockCrypto.makeUpdatePasswordResult = .success(
-            UpdatePasswordResponse(passwordHash: "NEW_PASSWORD_HASH", newKey: "NEW_KEY"),
+        clientService.mockCrypto.makeUpdatePasswordReturnValue = UpdatePasswordResponse(
+            passwordHash: "NEW_PASSWORD_HASH",
+            newKey: "NEW_KEY",
         )
-        stateService.accountEncryptionKeys["1"] = AccountEncryptionKeys(
-            accountKeys: .fixtureFilled(),
-            encryptedPrivateKey: "PRIVATE_KEY",
-            encryptedUserKey: "KEY",
-        )
+        stateService.accountCryptographicStates["1"] = .fixtureV2()
         stateService.activeAccount = account
 
         try await subject.setMasterPassword(
@@ -1622,35 +1891,31 @@ class AuthRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_bo
             resetPasswordAutoEnroll: false,
         )
 
-        XCTAssertEqual(clientService.mockCrypto.makeUpdatePasswordNewPassword, "NEW_PASSWORD")
+        XCTAssertEqual(clientService.mockCrypto.makeUpdatePasswordReceivedNewPassword, "NEW_PASSWORD")
 
         let requests = client.requests
         XCTAssertEqual(requests.count, 1)
 
         XCTAssertEqual(requests[0].url.absoluteString, "https://example.com/api/accounts/set-password")
 
+        XCTAssertEqual(stateService.accountCryptographicStates["1"], .fixtureV2())
+        XCTAssertEqual(stateService.userHasMasterPassword["1"], true)
         XCTAssertEqual(
-            stateService.accountEncryptionKeys["1"],
-            AccountEncryptionKeys(
-                accountKeys: .fixtureFilled(),
-                encryptedPrivateKey: "PRIVATE_KEY",
-                encryptedUserKey: "NEW_KEY",
+            stateService.masterPasswordUnlockByUserId["1"],
+            MasterPasswordUnlockResponseModel(
+                kdf: KdfConfig(kdfType: .pbkdf2sha256, iterations: Constants.pbkdf2Iterations),
+                masterKeyEncryptedUserKey: "NEW_KEY",
+                salt: "user@bitwarden.com",
             ),
         )
-        XCTAssertEqual(stateService.userHasMasterPassword["1"], true)
 
         XCTAssertEqual(
-            clientService.mockCrypto.initializeUserCryptoRequest,
+            clientService.mockCrypto.initializeUserCryptoReceivedReq,
             InitUserCryptoRequest(
                 userId: "1",
                 kdfParams: account.kdf.sdkKdf,
                 email: account.profile.email,
-                accountCryptographicState: .v2(
-                    privateKey: "WRAPPED_PRIVATE_KEY",
-                    signedPublicKey: "SIGNED_PUBLIC_KEY",
-                    signingKey: "WRAPPED_SIGNING_KEY",
-                    securityState: "SECURITY_STATE",
-                ),
+                accountCryptographicState: .fixtureV2(),
                 method: .masterPasswordUnlock(
                     password: "NEW_PASSWORD",
                     masterPasswordUnlock: MasterPasswordUnlockData(
@@ -1662,6 +1927,21 @@ class AuthRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_bo
                 upgradeToken: nil,
             ),
         )
+    }
+
+    /// `setLastActiveAccountTime` throws when there is no active account.
+    func test_setLastActiveAccountTime_noUser() async {
+        await assertAsyncThrows(error: StateServiceError.noActiveAccount) {
+            try await subject.setLastActiveAccountTime()
+        }
+    }
+
+    /// `setLastActiveAccountTime` records the current time for the active account.
+    func test_setLastActiveAccountTime_success() async throws {
+        let active = Account.fixture()
+        stateService.activeAccount = active
+        try await subject.setLastActiveAccountTime()
+        XCTAssertNotNil(vaultTimeoutService.lastActiveTime[active.profile.userId])
     }
 
     /// `setVaultTimeout` correctly configures the user's timeout value.
@@ -1683,7 +1963,7 @@ class AuthRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_bo
     func test_setVaultTimeout_never_cryptoError() async throws {
         let active = Account.fixture()
         stateService.activeAccount = active
-        clientService.mockCrypto.getUserEncryptionKeyResult = .failure(BitwardenTestError.example)
+        clientService.mockCrypto.getUserEncryptionKeyThrowableError = BitwardenTestError.example
         await assertAsyncThrows(error: BitwardenTestError.example) {
             try await subject.setVaultTimeout(value: .never)
         }
@@ -1716,7 +1996,7 @@ class AuthRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_bo
     func test_setVaultTimeout_never_success() async throws {
         let active = Account.fixture()
         stateService.activeAccount = active
-        clientService.mockCrypto.getUserEncryptionKeyResult = .success("pasta")
+        clientService.mockCrypto.getUserEncryptionKeyReturnValue = "pasta"
         try await subject.setVaultTimeout(value: .never)
         XCTAssertEqual(vaultTimeoutService.vaultTimeout[active.profile.userId], .never)
         XCTAssertEqual(keychainService.setUserAuthKeyReceivedArguments?.value, "pasta")
@@ -1730,15 +2010,10 @@ class AuthRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_bo
     func test_unlockVaultWithNeverlockKey_error() async throws {
         let active = Account.fixture()
         keychainService.getUserAuthKeyValueReturnValue = "pasta"
-        stateService.accountEncryptionKeys = [
-            active.profile.userId: .init(
-                accountKeys: .fixture(),
-                encryptedPrivateKey: "secret",
-                encryptedUserKey: "recipe",
-            ),
+        stateService.accountCryptographicStates = [
+            active.profile.userId: .v1(privateKey: "secret"),
         ]
-        clientService.mockCrypto.getUserEncryptionKeyResult = .success("sauce")
-        clientService.mockCrypto.initializeUserCryptoResult = .success(())
+        clientService.mockCrypto.getUserEncryptionKeyReturnValue = "sauce"
         await assertAsyncThrows(error: StateServiceError.noActiveAccount) {
             try await subject.unlockVaultWithNeverlockKey()
         }
@@ -1749,20 +2024,20 @@ class AuthRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_bo
         let active = Account.fixture()
         stateService.activeAccount = active
         keychainService.getUserAuthKeyValueReturnValue = "pasta"
-        stateService.accountEncryptionKeys = [
-            active.profile.userId: .init(
-                accountKeys: .fixture(),
-                encryptedPrivateKey: "secret",
-                encryptedUserKey: "recipe",
-            ),
+        stateService.accountCryptographicStates = [
+            active.profile.userId: .v1(privateKey: "secret"),
         ]
-        clientService.mockCrypto.getUserEncryptionKeyResult = .success("sauce")
-        clientService.mockCrypto.initializeUserCryptoResult = .success(())
+        clientService.mockCrypto.getUserEncryptionKeyReturnValue = "sauce"
         await assertAsyncDoesNotThrow {
             try await subject.unlockVaultWithNeverlockKey()
         }
         XCTAssertFalse(vaultTimeoutService.unlockVaultHadUserInteraction)
         XCTAssertEqual(stateService.manuallyLockedAccounts["1"], false)
+
+        // The biometric key is only refreshed when actually unlocking with biometrics, so a
+        // never-lock unlock skips it entirely, but still refreshes the never-lock key itself.
+        XCTAssertFalse(unlockKeyMaintenanceService.refreshBiometricUnlockKeyIfStaleCalled)
+        XCTAssertTrue(unlockKeyMaintenanceService.refreshNeverLockKeyIfStaleCalled)
     }
 
     /// `test_unlockVaultWithDeviceKey` attempts to unlock the vault using the device key from the keychain.
@@ -1770,15 +2045,10 @@ class AuthRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_bo
         let active = Account.fixtureWithTDE()
         stateService.activeAccount = active
         keychainService.getDeviceKeyReturnValue = "pasta"
-        stateService.accountEncryptionKeys = [
-            active.profile.userId: .init(
-                accountKeys: .fixture(),
-                encryptedPrivateKey: "secret",
-                encryptedUserKey: "recipe",
-            ),
+        stateService.accountCryptographicStates = [
+            active.profile.userId: .v1(privateKey: "secret"),
         ]
-        clientService.mockCrypto.getUserEncryptionKeyResult = .success("sauce")
-        clientService.mockCrypto.initializeUserCryptoResult = .success(())
+        clientService.mockCrypto.getUserEncryptionKeyReturnValue = "sauce"
         await assertAsyncDoesNotThrow {
             try await subject.unlockVaultWithDeviceKey()
         }
@@ -1791,15 +2061,10 @@ class AuthRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_bo
         let active = Account.fixture()
         stateService.activeAccount = active
         keychainService.getDeviceKeyReturnValue = "pasta"
-        stateService.accountEncryptionKeys = [
-            active.profile.userId: .init(
-                accountKeys: .fixture(),
-                encryptedPrivateKey: "secret",
-                encryptedUserKey: "recipe",
-            ),
+        stateService.accountCryptographicStates = [
+            active.profile.userId: .v1(privateKey: "secret"),
         ]
-        clientService.mockCrypto.getUserEncryptionKeyResult = .success("sauce")
-        clientService.mockCrypto.initializeUserCryptoResult = .success(())
+        clientService.mockCrypto.getUserEncryptionKeyReturnValue = "sauce"
         await assertAsyncThrows(error: AuthError.missingUserDecryptionOptions) {
             try await subject.unlockVaultWithDeviceKey()
         }
@@ -1904,27 +2169,27 @@ class AuthRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_bo
 
     /// `passwordStrength(email:password)` returns the calculated password strength.
     func test_passwordStrength() async throws {
-        clientService.mockAuth.passwordStrengthResult = 0
+        clientService.mockAuth.passwordStrengthReturnValue = 0
         let weakPasswordStrength = try await subject.passwordStrength(
             email: "user@bitwarden.com",
             password: "password",
             isPreAuth: false,
         )
         XCTAssertEqual(weakPasswordStrength, 0)
-        XCTAssertEqual(clientService.mockAuth.passwordStrengthEmail, "user@bitwarden.com")
-        XCTAssertEqual(clientService.mockAuth.passwordStrengthPassword, "password")
+        XCTAssertEqual(clientService.mockAuth.passwordStrengthReceivedArguments?.email, "user@bitwarden.com")
+        XCTAssertEqual(clientService.mockAuth.passwordStrengthReceivedArguments?.password, "password")
         XCTAssertFalse(clientService.mockAuthIsPreAuth)
 
-        clientService.mockAuth.passwordStrengthResult = 4
+        clientService.mockAuth.passwordStrengthReturnValue = 4
         let strongPasswordStrength = try await subject.passwordStrength(
             email: "user@bitwarden.com",
             password: "ghu65zQ0*TjP@ij74g*&FykWss#Kgv8L8j8XmC03",
             isPreAuth: true,
         )
         XCTAssertEqual(strongPasswordStrength, 4)
-        XCTAssertEqual(clientService.mockAuth.passwordStrengthEmail, "user@bitwarden.com")
+        XCTAssertEqual(clientService.mockAuth.passwordStrengthReceivedArguments?.email, "user@bitwarden.com")
         XCTAssertEqual(
-            clientService.mockAuth.passwordStrengthPassword,
+            clientService.mockAuth.passwordStrengthReceivedArguments?.password,
             "ghu65zQ0*TjP@ij74g*&FykWss#Kgv8L8j8XmC03",
         )
 
@@ -1961,7 +2226,7 @@ class AuthRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_bo
         let account = Account.fixture(settings: .fixture(environmentURLs: urls))
         stateService.accounts = [account]
         _ = try await subject.setActiveAccount(userId: account.profile.userId)
-        XCTAssertTrue(environmentService.didLoadURLsForActiveAccount)
+        XCTAssertTrue(environmentService.loadURLsForActiveAccountCalled)
     }
 
     /// `setActiveAccount(userId: )` succeeds when there is a match.
@@ -2005,15 +2270,14 @@ class AuthRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_bo
         }
     }
 
-    /// `setPins(_:requirePasswordAfterRestart:)` sets the user's pins.
+    /// `setPins(_:requirePasswordAfterRestart:)` sets the user's legacy pins when the
+    /// `sdkManagedPinUnlock` feature flag is disabled.
     func test_setPins() async throws {
         let account = Account.fixture()
         stateService.activeAccount = account
-        clientService.mockCrypto.enrollPinResult = .success(
-            EnrollPinResponse(
-                pinProtectedUserKeyEnvelope: "pinProtectedUserKeyEnvelope",
-                userKeyEncryptedPin: "userKeyEncryptedPin",
-            ),
+        clientService.mockCrypto.enrollPinReturnValue = EnrollPinResponse(
+            pinProtectedUserKeyEnvelope: "pinProtectedUserKeyEnvelope",
+            userKeyEncryptedPin: "userKeyEncryptedPin",
         )
 
         try await subject.setPins("123", requirePasswordAfterRestart: true)
@@ -2026,11 +2290,53 @@ class AuthRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_bo
         XCTAssertEqual(stateService.encryptedPinByUserId[userId], "userKeyEncryptedPin")
         XCTAssertEqual(stateService.pinProtectedUserKeyEnvelopeValue[userId], "pinProtectedUserKeyEnvelope")
         XCTAssertNil(stateService.pinProtectedUserKeyValue[userId])
+        XCTAssertFalse(clientService.mockUserCryptoManagement.mockPinSettings.setPinCalled)
     }
 
     /// `setPins(_:requirePasswordAfterRestart:)` throws an error if one occurs.
     func test_setPins_error() async throws {
-        clientService.mockCrypto.enrollPinResult = .failure(BitwardenTestError.example)
+        clientService.mockCrypto.enrollPinThrowableError = BitwardenTestError.example
+
+        await assertAsyncThrows(error: BitwardenTestError.example) {
+            try await subject.setPins("123", requirePasswordAfterRestart: true)
+        }
+    }
+
+    /// `setPins(_:requirePasswordAfterRestart:)` sets the SDK-managed PIN with a
+    /// `.afterFirstUnlock` lock type when the `sdkManagedPinUnlock` feature flag is enabled and
+    /// master password is required after restart, without touching legacy PIN state.
+    func test_setPins_sdkManagedPinUnlock() async throws {
+        configService.featureFlagsBool[.sdkManagedPinUnlock] = true
+        let account = Account.fixture()
+        stateService.activeAccount = account
+
+        try await subject.setPins("123", requirePasswordAfterRestart: true)
+
+        let setPinArguments = clientService.mockUserCryptoManagement.mockPinSettings.setPinReceivedArguments
+        XCTAssertEqual(setPinArguments?.pin, "123")
+        XCTAssertEqual(setPinArguments?.lockType, .afterFirstUnlock)
+        XCTAssertFalse(clientService.mockCrypto.enrollPinCalled)
+        XCTAssertNil(stateService.pinProtectedUserKeyEnvelopeValue[account.profile.userId])
+    }
+
+    /// `setPins(_:requirePasswordAfterRestart:)` sets the SDK-managed PIN lock type to
+    /// `.beforeFirstUnlock` when master password isn't required after restart.
+    func test_setPins_sdkManagedPinUnlock_beforeFirstUnlock() async throws {
+        configService.featureFlagsBool[.sdkManagedPinUnlock] = true
+        stateService.activeAccount = .fixture()
+
+        try await subject.setPins("123", requirePasswordAfterRestart: false)
+
+        let setPinArguments = clientService.mockUserCryptoManagement.mockPinSettings.setPinReceivedArguments
+        XCTAssertEqual(setPinArguments?.pin, "123")
+        XCTAssertEqual(setPinArguments?.lockType, .beforeFirstUnlock)
+    }
+
+    /// `setPins(_:requirePasswordAfterRestart:)` throws an error from the SDK-managed PIN
+    /// enrollment call when the `sdkManagedPinUnlock` feature flag is enabled.
+    func test_setPins_sdkManagedPinUnlock_error() async throws {
+        configService.featureFlagsBool[.sdkManagedPinUnlock] = true
+        clientService.mockUserCryptoManagement.mockPinSettings.setPinThrowableError = BitwardenTestError.example
 
         await assertAsyncThrows(error: BitwardenTestError.example) {
             try await subject.setPins("123", requirePasswordAfterRestart: true)
@@ -2068,6 +2374,10 @@ class AuthRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_bo
 
     /// `unlockVaultWithPassword(password:)` unlocks the vault with the user's password.
     func test_unlockVault() async throws {
+        clientService.mockCrypto.enrollPinWithEncryptedPinReturnValue = EnrollPinResponse(
+            pinProtectedUserKeyEnvelope: "pinProtectedUserKeyEnvelope",
+            userKeyEncryptedPin: "userKeyEncryptedPin",
+        )
         stateService.activeAccount = .fixture(profile: .fixture(
             userDecryptionOptions: UserDecryptionOptions(
                 hasMasterPassword: true,
@@ -2076,12 +2386,8 @@ class AuthRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_bo
                 trustedDeviceOption: nil,
             ),
         ))
-        stateService.accountEncryptionKeys = [
-            "1": AccountEncryptionKeys(
-                accountKeys: .fixtureFilled(),
-                encryptedPrivateKey: "PRIVATE_KEY",
-                encryptedUserKey: "USER_KEY",
-            ),
+        stateService.accountCryptographicStates = [
+            "1": .fixtureV2(),
         ]
         stateService.encryptedPinByUserId["1"] = "ENCRYPTED_PIN"
         stateService.pinUnlockRequiresPasswordAfterRestartValue = true
@@ -2091,17 +2397,12 @@ class AuthRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_bo
         }
 
         XCTAssertEqual(
-            clientService.mockCrypto.initializeUserCryptoRequest,
+            clientService.mockCrypto.initializeUserCryptoReceivedReq,
             InitUserCryptoRequest(
                 userId: "1",
                 kdfParams: .pbkdf2(iterations: UInt32(Constants.pbkdf2Iterations)),
                 email: "user@bitwarden.com",
-                accountCryptographicState: .v2(
-                    privateKey: "WRAPPED_PRIVATE_KEY",
-                    signedPublicKey: "SIGNED_PUBLIC_KEY",
-                    signingKey: "WRAPPED_SIGNING_KEY",
-                    securityState: "SECURITY_STATE",
-                ),
+                accountCryptographicState: .fixtureV2(),
                 method: .masterPasswordUnlock(
                     password: "password",
                     masterPasswordUnlock: MasterPasswordUnlockData(
@@ -2122,8 +2423,8 @@ class AuthRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_bo
         XCTAssertEqual(stateService.manuallyLockedAccounts["1"], false)
     }
 
-    /// `unlockVaultWithPassword(password:)` throws missingMasterPasswordUnlockData error when masterPasswordUnlock nil
-    func test_unlockVault_missingMasterPasswordUnlockData() async throws {
+    /// `unlockVaultWithPassword(password:)` triggers a force sync when `masterPasswordUnlock` is nil.
+    func test_unlockVaultWithPassword_syncTriggeredWhenMasterPasswordUnlockNil() async throws {
         stateService.activeAccount = .fixture(profile: .fixture(
             userDecryptionOptions: UserDecryptionOptions(
                 hasMasterPassword: true,
@@ -2132,32 +2433,76 @@ class AuthRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_bo
                 trustedDeviceOption: nil,
             ),
         ))
-        stateService.accountEncryptionKeys = [
-            "1": AccountEncryptionKeys(
-                accountKeys: .fixtureFilled(),
-                encryptedPrivateKey: "PRIVATE_KEY",
-                encryptedUserKey: "USER_KEY",
-            ),
-        ]
-        stateService.encryptedPinByUserId["1"] = "ENCRYPTED_PIN"
 
         await assertAsyncThrows(error: AuthError.missingMasterPasswordUnlockData) {
             try await subject.unlockVaultWithPassword(password: "password")
         }
+
+        XCTAssertEqual(syncService.fetchSyncForceSync, true)
+        XCTAssertEqual(syncService.fetchSyncIsPeriodic, false)
+    }
+
+    /// `unlockVaultWithPassword(password:)` recovers when sync populates `masterPasswordUnlock`.
+    func test_unlockVaultWithPassword_recoversAfterSync() async throws {
+        let accountWithoutUnlock = Account.fixture(profile: .fixture(
+            userDecryptionOptions: UserDecryptionOptions(
+                hasMasterPassword: true,
+                masterPasswordUnlock: nil,
+                keyConnectorOption: nil,
+                trustedDeviceOption: nil,
+            ),
+        ))
+        let accountWithUnlock = Account.fixture(profile: .fixture(
+            userDecryptionOptions: UserDecryptionOptions(
+                hasMasterPassword: true,
+                masterPasswordUnlock: .fixture(),
+                keyConnectorOption: nil,
+                trustedDeviceOption: nil,
+            ),
+        ))
+        stateService.activeAccount = accountWithoutUnlock
+        stateService.accountCryptographicStates = [
+            "1": .fixtureV2(),
+        ]
+        syncService.fetchSyncHandler = {
+            self.stateService.activeAccount = accountWithUnlock
+        }
+
+        await assertAsyncDoesNotThrow {
+            try await subject.unlockVaultWithPassword(password: "password")
+        }
+
+        XCTAssertEqual(syncService.fetchSyncForceSync, true)
+    }
+
+    /// `unlockVaultWithPassword(password:)` rethrows the sync error when sync fails,
+    /// so the caller can surface it to the user.
+    func test_unlockVaultWithPassword_syncError_rethrows() async throws {
+        stateService.activeAccount = .fixture(profile: .fixture(
+            userDecryptionOptions: UserDecryptionOptions(
+                hasMasterPassword: true,
+                masterPasswordUnlock: nil,
+                keyConnectorOption: nil,
+                trustedDeviceOption: nil,
+            ),
+        ))
+        syncService.fetchSyncResult = .failure(BitwardenTestError.example)
+
+        await assertAsyncThrows(error: BitwardenTestError.example) {
+            try await subject.unlockVaultWithPassword(password: "password")
+        }
+
+        XCTAssertTrue(syncService.didFetchSync)
     }
 
     /// `unlockVaultWithBiometrics()` throws an error if the vault is unable to be unlocked.
     func test_unlockVaultWithBiometrics_error_cryptoFail() async {
-        stateService.accountEncryptionKeys = [
-            "1": AccountEncryptionKeys(
-                accountKeys: nil,
-                encryptedPrivateKey: "private",
-                encryptedUserKey: "user",
-            ),
+        stateService.accountCryptographicStates = [
+            "1": .v1(privateKey: "private"),
         ]
         stateService.activeAccount = .fixture()
         struct CryptoError: Error, Equatable {}
-        clientService.mockCrypto.initializeUserCryptoResult = .failure(CryptoError())
+        clientService.mockCrypto.initializeUserCryptoThrowableError = CryptoError()
         await assertAsyncThrows(error: CryptoError()) {
             _ = try await subject.unlockVaultWithBiometrics()
         }
@@ -2184,9 +2529,8 @@ class AuthRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_bo
     /// `unlockVaultWithBiometrics()` throws an error if the vault is unable to be unlocked.
     func test_unlockVaultWithBiometrics_error_stateService_noKey() async {
         stateService.activeAccount = .fixture()
-        stateService.accountEncryptionKeys = [:]
+        stateService.accountCryptographicStates = [:]
         biometricsRepository.getUserAuthKeyReturnValue = "UserKey"
-        clientService.mockCrypto.initializeUserCryptoResult = .success(())
         organizationService.initializeOrganizationCryptoError = nil
         await assertAsyncThrows(error: StateServiceError.noActiveAccount) {
             _ = try await subject.unlockVaultWithBiometrics()
@@ -2196,15 +2540,10 @@ class AuthRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_bo
     /// `unlockVaultWithBiometrics()` throws an error if the vault is unable to be unlocked.
     func test_unlockVaultWithBiometrics_error_orgCryptoFail() async {
         stateService.activeAccount = .fixture()
-        stateService.accountEncryptionKeys = [
-            "1": .init(
-                accountKeys: .fixtureFilled(),
-                encryptedPrivateKey: "Private Key",
-                encryptedUserKey: "Encrypted User Key",
-            ),
+        stateService.accountCryptographicStates = [
+            "1": .fixtureV2(),
         ]
         biometricsRepository.getUserAuthKeyReturnValue = "UserKey"
-        clientService.mockCrypto.initializeUserCryptoResult = .success(())
         struct OrgError: Error, Equatable {}
         organizationService.initializeOrganizationCryptoError = OrgError()
         await assertAsyncThrows(error: OrgError()) {
@@ -2214,12 +2553,8 @@ class AuthRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_bo
 
     /// `unlockVaultWithBiometrics()` throws no error if the user key is empty
     func test_unlockVaultWithBiometrics_emptyKey() async {
-        stateService.accountEncryptionKeys = [
-            "1": AccountEncryptionKeys(
-                accountKeys: .fixtureFilled(),
-                encryptedPrivateKey: "private",
-                encryptedUserKey: "user",
-            ),
+        stateService.accountCryptographicStates = [
+            "1": .fixtureV2(),
         ]
         stateService.activeAccount = .fixture()
         biometricsRepository.getUserAuthKeyReturnValue = ""
@@ -2230,17 +2565,16 @@ class AuthRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_bo
 
     /// `unlockVaultWithBiometrics()` throws no error if the vault is able to be unlocked.
     func test_unlockVaultWithBiometrics_success() async {
-        stateService.accountEncryptionKeys = [
-            "1": AccountEncryptionKeys(
-                accountKeys: .fixtureFilled(),
-                encryptedPrivateKey: "private",
-                encryptedUserKey: "user",
-            ),
+        clientService.mockCrypto.enrollPinWithEncryptedPinReturnValue = EnrollPinResponse(
+            pinProtectedUserKeyEnvelope: "pinProtectedUserKeyEnvelope",
+            userKeyEncryptedPin: "userKeyEncryptedPin",
+        )
+        stateService.accountCryptographicStates = [
+            "1": .fixtureV2(),
         ]
         stateService.activeAccount = .fixture()
         stateService.encryptedPinByUserId["1"] = "ENCRYPTED_PIN"
         stateService.pinUnlockRequiresPasswordAfterRestartValue = true
-        clientService.mockCrypto.initializeUserCryptoResult = .success(())
 
         await assertAsyncDoesNotThrow {
             try await subject.unlockVaultWithBiometrics()
@@ -2251,17 +2585,36 @@ class AuthRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_bo
         XCTAssertEqual(stateService.manuallyLockedAccounts["1"], false)
     }
 
+    /// `unlockVaultWithBiometrics` passes the key and `LAContext` it just used to unlock to the
+    /// unlock key maintenance service's contextual staleness check, so refreshing a stale
+    /// biometric key (e.g., after a no-logout key rotation) costs no additional Face/Touch ID
+    /// prompt. The staleness logic itself is covered by `UnlockKeyMaintenanceServiceTests`.
+    func test_unlockVaultWithBiometrics_refreshesBiometricKeyWithReusedContext() async throws {
+        stateService.activeAccount = .fixture()
+        stateService.accountCryptographicStates = [
+            "1": .fixtureV2(),
+        ]
+        biometricsRepository.getUserAuthKeyReturnValue = "DECRYPTED_USER_KEY"
+
+        try await subject.unlockVaultWithBiometrics()
+
+        XCTAssertEqual(
+            unlockKeyMaintenanceService.refreshBiometricUnlockKeyIfStaleReceivedArguments?.storedKey,
+            "DECRYPTED_USER_KEY",
+        )
+        XCTAssertIdentical(
+            unlockKeyMaintenanceService.refreshBiometricUnlockKeyIfStaleReceivedArguments?.context,
+            try XCTUnwrap(biometricsRepository.getUserAuthKeyReceivedContext),
+        )
+    }
+
     /// `unlockVaultWithBiometrics()` clears the PIN if enrolling the PIN fails.
     func test_unlockVaultWithBiometrics_enrollPinWithEncryptedPinError() async throws {
         let account = Account.fixture()
-        clientService.mockCrypto.enrollPinWithEncryptedPinResult = .failure(BitwardenTestError.example)
+        clientService.mockCrypto.enrollPinWithEncryptedPinThrowableError = BitwardenTestError.example
         stateService.activeAccount = account
-        stateService.accountEncryptionKeys = [
-            "1": AccountEncryptionKeys(
-                accountKeys: .fixtureFilled(),
-                encryptedPrivateKey: "PRIVATE_KEY",
-                encryptedUserKey: "USER_KEY",
-            ),
+        stateService.accountCryptographicStates = [
+            "1": .fixtureV2(),
         ]
         stateService.encryptedPinByUserId[account.profile.userId] = "encryptedPin"
         stateService.pinProtectedUserKeyEnvelopeValue[account.profile.userId] = "pinProtectedUserKeyEnvelope"
@@ -2270,17 +2623,12 @@ class AuthRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_bo
         try await subject.unlockVaultWithBiometrics()
 
         XCTAssertEqual(
-            clientService.mockCrypto.initializeUserCryptoRequest,
+            clientService.mockCrypto.initializeUserCryptoReceivedReq,
             InitUserCryptoRequest(
                 userId: "1",
                 kdfParams: KdfConfig().sdkKdf,
                 email: "user@bitwarden.com",
-                accountCryptographicState: .v2(
-                    privateKey: "WRAPPED_PRIVATE_KEY",
-                    signedPublicKey: "SIGNED_PUBLIC_KEY",
-                    signingKey: "WRAPPED_SIGNING_KEY",
-                    securityState: "SECURITY_STATE",
-                ),
+                accountCryptographicState: .fixtureV2(),
                 method: .decryptedKey(decryptedUserKey: "DECRYPTED_USER_KEY"),
                 upgradeToken: nil,
             ),
@@ -2290,7 +2638,7 @@ class AuthRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_bo
         XCTAssertEqual(stateService.manuallyLockedAccounts["1"], false)
 
         // Existing PIN is cleared if enrolling the PIN fails.
-        XCTAssertEqual(clientService.mockCrypto.enrollPinWithEncryptedPinEncryptedPin, "encryptedPin")
+        XCTAssertEqual(clientService.mockCrypto.enrollPinWithEncryptedPinReceivedEncryptedPin, "encryptedPin")
         XCTAssertNil(stateService.accountVolatileData["1"]?.pinProtectedUserKey)
         XCTAssertNil(stateService.encryptedPinByUserId["1"])
         XCTAssertNil(stateService.pinProtectedUserKeyValue["1"])
@@ -2300,34 +2648,71 @@ class AuthRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_bo
         ])
     }
 
+    /// `unlockVaultWithBiometrics()` unsets the SDK-managed PIN if enrolling the PIN fails when
+    /// the `sdkManagedPinUnlock` feature flag is enabled.
+    func test_unlockVaultWithBiometrics_sdkManagedPinUnlock_enrollPinError() async throws {
+        configService.featureFlagsBool[.sdkManagedPinUnlock] = true
+        let account = Account.fixture()
+        clientService.mockCrypto.enrollPinWithEncryptedPinThrowableError = BitwardenTestError.example
+        stateService.activeAccount = account
+        stateService.accountCryptographicStates = [
+            "1": .fixtureV2(),
+        ]
+        stateService.encryptedPinByUserId[account.profile.userId] = "encryptedPin"
+        biometricsRepository.getUserAuthKeyReturnValue = "DECRYPTED_USER_KEY"
+
+        try await subject.unlockVaultWithBiometrics()
+
+        XCTAssertFalse(vaultTimeoutService.isLocked(userId: "1"))
+        XCTAssertEqual(clientService.mockCrypto.enrollPinWithEncryptedPinReceivedEncryptedPin, "encryptedPin")
+        XCTAssertTrue(clientService.mockUserCryptoManagement.mockPinSettings.unsetPinCalled)
+        XCTAssertTrue(errorReporter.errors.isEmpty)
+    }
+
+    /// `unlockVaultWithBiometrics()` logs the error and still unlocks the vault if unsetting the
+    /// SDK-managed PIN fails after PIN enrollment fails when the `sdkManagedPinUnlock` feature
+    /// flag is enabled.
+    func test_unlockVaultWithBiometrics_sdkManagedPinUnlock_unsetPinError() async throws {
+        configService.featureFlagsBool[.sdkManagedPinUnlock] = true
+        let account = Account.fixture()
+        clientService.mockCrypto.enrollPinWithEncryptedPinThrowableError = BitwardenTestError.example
+        clientService.userCryptoManagementError = BitwardenTestError.example
+        stateService.activeAccount = account
+        stateService.accountCryptographicStates = [
+            "1": .fixtureV2(),
+        ]
+        stateService.encryptedPinByUserId[account.profile.userId] = "encryptedPin"
+        biometricsRepository.getUserAuthKeyReturnValue = "DECRYPTED_USER_KEY"
+
+        try await subject.unlockVaultWithBiometrics()
+
+        XCTAssertFalse(vaultTimeoutService.isLocked(userId: "1"))
+        XCTAssertFalse(clientService.mockUserCryptoManagement.mockPinSettings.unsetPinCalled)
+        XCTAssertEqual(errorReporter.errors as? [BitwardenTestError], [.example])
+    }
+
     /// `unlockVaultWithKeyConnectorKey()` unlocks the user's vault with their key connector key.
     func test_unlockVaultWithKeyConnectorKey() async {
-        clientService.mockCrypto.initializeUserCryptoResult = .success(())
-        keyConnectorService.getMasterKeyFromKeyConnectorResult = .success("key")
-        stateService.accountEncryptionKeys = [
-            "1": AccountEncryptionKeys(
-                accountKeys: nil,
-                encryptedPrivateKey: "private",
-                encryptedUserKey: "user",
-            ),
+        stateService.accountCryptographicStates = [
+            "1": .v1(privateKey: "private"),
         ]
         stateService.activeAccount = .fixture()
 
         await assertAsyncDoesNotThrow {
             try await subject.unlockVaultWithKeyConnectorKey(
+                keyConnectorKeyWrappedUserKey: "user",
                 keyConnectorURL: URL(string: "https://example.com")!,
-                orgIdentifier: "org-id",
             )
         }
 
         XCTAssertEqual(
-            clientService.mockCrypto.initializeUserCryptoRequest,
+            clientService.mockCrypto.initializeUserCryptoReceivedReq,
             InitUserCryptoRequest(
                 userId: "1",
                 kdfParams: KdfConfig().sdkKdf,
                 email: "user@bitwarden.com",
                 accountCryptographicState: .v1(privateKey: "private"),
-                method: .keyConnector(masterKey: "key", userKey: "user"),
+                method: .keyConnectorUrl(url: "https://example.com", keyConnectorKeyWrappedUserKey: "user"),
                 upgradeToken: nil,
             ),
         )
@@ -2336,101 +2721,16 @@ class AuthRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_bo
         XCTAssertEqual(stateService.manuallyLockedAccounts["1"], false)
     }
 
-    /// `unlockVaultWithKeyConnectorKey()` converts a new user to use key connector and unlocks the
-    /// user's vault with their key connector key.
-    func test_unlockVaultWithKeyConnectorKey_newKeyConnectorUser() async {
-        clientService.mockCrypto.initializeUserCryptoResult = .success(())
-        keyConnectorService.convertNewUserToKeyConnectorHandler = { [weak self] in
-            self?.stateService.accountEncryptionKeys["1"] = AccountEncryptionKeys(
-                accountKeys: nil,
-                encryptedPrivateKey: "private",
-                encryptedUserKey: "user",
-            )
-            self?.stateService.getAccountEncryptionKeysError = nil
-        }
-        keyConnectorService.getMasterKeyFromKeyConnectorResult = .success("key")
+    /// `unlockVaultWithKeyConnectorKey()` throws an error if the account has no cryptographic state
+    /// (e.g. a new user who hasn't been migrated to key connector yet).
+    func test_unlockVaultWithKeyConnectorKey_noAccountCryptographicState() async {
         stateService.activeAccount = .fixture()
-        stateService.getAccountEncryptionKeysError = StateServiceError.noEncryptedPrivateKey
+        stateService.getAccountCryptographicStateError = StateServiceError.noAccountCryptographicState
 
-        await assertAsyncThrows(error: StateServiceError.noEncryptedPrivateKey) {
+        await assertAsyncThrows(error: StateServiceError.noAccountCryptographicState) {
             try await subject.unlockVaultWithKeyConnectorKey(
+                keyConnectorKeyWrappedUserKey: "user",
                 keyConnectorURL: URL(string: "https://example.com")!,
-                orgIdentifier: "org-id",
-            )
-        }
-
-        await assertAsyncDoesNotThrow {
-            try await subject.convertNewUserToKeyConnector(
-                keyConnectorURL: URL(string: "https://example.com")!,
-                orgIdentifier: "org-id",
-            )
-        }
-
-        await assertAsyncDoesNotThrow {
-            try await subject.unlockVaultWithKeyConnectorKey(
-                keyConnectorURL: URL(string: "https://example.com")!,
-                orgIdentifier: "org-id",
-            )
-        }
-
-        XCTAssertEqual(
-            clientService.mockCrypto.initializeUserCryptoRequest,
-            InitUserCryptoRequest(
-                userId: "1",
-                kdfParams: KdfConfig().sdkKdf,
-                email: "user@bitwarden.com",
-                accountCryptographicState: .v1(privateKey: "private"),
-                method: .keyConnector(masterKey: "key", userKey: "user"),
-                upgradeToken: nil,
-            ),
-        )
-        XCTAssertTrue(keyConnectorService.convertNewUserToKeyConnectorCalled)
-        XCTAssertTrue(vaultTimeoutService.unlockVaultHadUserInteraction)
-    }
-
-    /// `convertNewUserToKeyConnector()` converts a new user to use key connector.
-    func test_convertNewUserToKeyconnector() async {
-        clientService.mockCrypto.initializeUserCryptoResult = .success(())
-        keyConnectorService.convertNewUserToKeyConnectorHandler = { [weak self] in
-            self?.stateService.accountEncryptionKeys["1"] = AccountEncryptionKeys(
-                accountKeys: nil,
-                encryptedPrivateKey: "private",
-                encryptedUserKey: "user",
-            )
-            self?.stateService.getAccountEncryptionKeysError = nil
-        }
-        keyConnectorService.getMasterKeyFromKeyConnectorResult = .success("key")
-        stateService.activeAccount = .fixture()
-        stateService.getAccountEncryptionKeysError = StateServiceError.noEncryptedPrivateKey
-
-        await assertAsyncDoesNotThrow {
-            try await subject.convertNewUserToKeyConnector(
-                keyConnectorURL: URL(string: "https://example.com")!,
-                orgIdentifier: "org-id",
-            )
-        }
-        XCTAssertTrue(keyConnectorService.convertNewUserToKeyConnectorCalled)
-        XCTAssertEqual(keyConnectorService.convertNewUserToKeyConnectorOrganizationId,
-                       "org-id")
-        XCTAssertEqual(keyConnectorService.convertNewUserToKeyConnectorKeyConnectorUrl,
-                       URL(string: "https://example.com"))
-    }
-
-    /// `unlockVaultWithKeyConnectorKey()` throws an error if the user is missing an encrypted user key.
-    func test_unlockVaultWithKeyConnectorKey_missingEncryptedUserKey() async {
-        stateService.activeAccount = .fixture()
-        stateService.accountEncryptionKeys = [
-            "1": AccountEncryptionKeys(
-                accountKeys: nil,
-                encryptedPrivateKey: "private",
-                encryptedUserKey: nil,
-            ),
-        ]
-
-        await assertAsyncThrows(error: StateServiceError.noEncUserKey) {
-            try await subject.unlockVaultWithKeyConnectorKey(
-                keyConnectorURL: URL(string: "https://example.com")!,
-                orgIdentifier: "org-id",
             )
         }
     }
@@ -2439,8 +2739,8 @@ class AuthRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_bo
     func test_unlockVaultWithKeyConnectorKey_noActiveAccount() async {
         await assertAsyncThrows(error: StateServiceError.noActiveAccount) {
             try await subject.unlockVaultWithKeyConnectorKey(
+                keyConnectorKeyWrappedUserKey: "user",
                 keyConnectorURL: URL(string: "https://example.com")!,
-                orgIdentifier: "org-id",
             )
         }
     }
@@ -2457,31 +2757,21 @@ class AuthRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_bo
                 trustedDeviceOption: nil,
             ),
         ))
-        configService.featureFlagsBool[.forceUpdateKdfSettings] = false
         changeKdfService.needsKdfUpdateToMinimumsResult = true
         stateService.activeAccount = account
-        stateService.accountEncryptionKeys = [
-            "1": AccountEncryptionKeys(
-                accountKeys: .fixtureFilled(),
-                encryptedPrivateKey: "PRIVATE_KEY",
-                encryptedUserKey: "USER_KEY",
-            ),
+        stateService.accountCryptographicStates = [
+            "1": .fixtureV2(),
         ]
 
         try await subject.unlockVaultWithPassword(password: "password")
 
         XCTAssertEqual(
-            clientService.mockCrypto.initializeUserCryptoRequest,
+            clientService.mockCrypto.initializeUserCryptoReceivedReq,
             InitUserCryptoRequest(
                 userId: "1",
                 kdfParams: .pbkdf2(iterations: UInt32(100_000)),
                 email: "user@bitwarden.com",
-                accountCryptographicState: .v2(
-                    privateKey: "WRAPPED_PRIVATE_KEY",
-                    signedPublicKey: "SIGNED_PUBLIC_KEY",
-                    signingKey: "WRAPPED_SIGNING_KEY",
-                    securityState: "SECURITY_STATE",
-                ),
+                accountCryptographicState: .fixtureV2(),
                 method: .masterPasswordUnlock(
                     password: "password",
                     masterPasswordUnlock: MasterPasswordUnlockData(
@@ -2505,7 +2795,7 @@ class AuthRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_bo
     // `unlockVaultWithPassword(_:)` unlocks the vault with the user's password and checks if the
     // user's KDF settings need to be updated. If updating the user's KDF fails, an error is logged
     // but vault unlock still succeeds.
-    func test_unlockVaultWithPassword_checksForKdfUpdate_error() async throws { // swiftlint:disable:this function_body_length line_length
+    func test_unlockVaultWithPassword_checksForKdfUpdate_error() async throws {
         let account = Account.fixture(profile: .fixture(
             kdfIterations: 100_000,
             userDecryptionOptions: UserDecryptionOptions(
@@ -2515,16 +2805,11 @@ class AuthRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_bo
                 trustedDeviceOption: nil,
             ),
         ))
-        configService.featureFlagsBool[.forceUpdateKdfSettings] = false
         changeKdfService.needsKdfUpdateToMinimumsResult = true
         changeKdfService.updateKdfToMinimumsResult = .failure(BitwardenTestError.example)
         stateService.activeAccount = account
-        stateService.accountEncryptionKeys = [
-            "1": AccountEncryptionKeys(
-                accountKeys: .fixtureFilled(),
-                encryptedPrivateKey: "PRIVATE_KEY",
-                encryptedUserKey: "USER_KEY",
-            ),
+        stateService.accountCryptographicStates = [
+            "1": .fixtureV2(),
         ]
 
         await assertAsyncDoesNotThrow {
@@ -2532,17 +2817,12 @@ class AuthRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_bo
         }
 
         XCTAssertEqual(
-            clientService.mockCrypto.initializeUserCryptoRequest,
+            clientService.mockCrypto.initializeUserCryptoReceivedReq,
             InitUserCryptoRequest(
                 userId: "1",
                 kdfParams: .pbkdf2(iterations: UInt32(100_000)),
                 email: "user@bitwarden.com",
-                accountCryptographicState: .v2(
-                    privateKey: "WRAPPED_PRIVATE_KEY",
-                    signedPublicKey: "SIGNED_PUBLIC_KEY",
-                    signingKey: "WRAPPED_SIGNING_KEY",
-                    securityState: "SECURITY_STATE",
-                ),
+                accountCryptographicState: .fixtureV2(),
                 method: .masterPasswordUnlock(
                     password: "password",
                     masterPasswordUnlock: MasterPasswordUnlockData(
@@ -2575,12 +2855,8 @@ class AuthRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_bo
             ),
         ))
         stateService.activeAccount = account
-        stateService.accountEncryptionKeys = [
-            "1": AccountEncryptionKeys(
-                accountKeys: .fixtureFilled(),
-                encryptedPrivateKey: "PRIVATE_KEY",
-                encryptedUserKey: "USER_KEY",
-            ),
+        stateService.accountCryptographicStates = [
+            "1": .fixtureV2(),
         ]
 
         await assertAsyncDoesNotThrow {
@@ -2588,17 +2864,12 @@ class AuthRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_bo
         }
 
         XCTAssertEqual(
-            clientService.mockCrypto.initializeUserCryptoRequest,
+            clientService.mockCrypto.initializeUserCryptoReceivedReq,
             InitUserCryptoRequest(
                 userId: "1",
                 kdfParams: .pbkdf2(iterations: UInt32(600_000)),
                 email: "user@bitwarden.com",
-                accountCryptographicState: .v2(
-                    privateKey: "WRAPPED_PRIVATE_KEY",
-                    signedPublicKey: "SIGNED_PUBLIC_KEY",
-                    signingKey: "WRAPPED_SIGNING_KEY",
-                    securityState: "SECURITY_STATE",
-                ),
+                accountCryptographicState: .fixtureV2(),
                 method: .masterPasswordUnlock(
                     password: "password",
                     masterPasswordUnlock: MasterPasswordUnlockData(
@@ -2618,6 +2889,51 @@ class AuthRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_bo
         XCTAssertTrue(changeKdfService.needsKdfUpdateToMinimumsCalled)
         XCTAssertFalse(changeKdfService.updateKdfToMinimumsCalled)
         XCTAssertTrue(errorReporter.errors.isEmpty)
+    }
+
+    /// `unlockVaultWithPassword(password:)` checks the entered master password against any
+    /// active organization Master Password policy after a successful unlock.
+    func test_unlockVaultWithPassword_checksMasterPasswordPolicy() async throws {
+        let account = Account.fixture(profile: .fixture(
+            userDecryptionOptions: UserDecryptionOptions(
+                hasMasterPassword: true,
+                masterPasswordUnlock: .fixture(),
+                keyConnectorOption: nil,
+                trustedDeviceOption: nil,
+            ),
+        ))
+        stateService.activeAccount = account
+        stateService.accountCryptographicStates["1"] = .fixtureV2()
+
+        try await subject.unlockVaultWithPassword(password: "password")
+
+        XCTAssertEqual(authService.checkMasterPasswordPolicyAfterUnlockEmail, "user@bitwarden.com")
+        XCTAssertEqual(authService.checkMasterPasswordPolicyAfterUnlockMasterPassword, "password")
+        XCTAssertTrue(errorReporter.errors.isEmpty)
+    }
+
+    /// `unlockVaultWithPassword(password:)` does not let a failure in the Master Password policy
+    /// check propagate out or block an unlock that already succeeded — it logs the error instead.
+    func test_unlockVaultWithPassword_masterPasswordPolicyCheckError_doesNotThrow() async throws {
+        let account = Account.fixture(profile: .fixture(
+            userDecryptionOptions: UserDecryptionOptions(
+                hasMasterPassword: true,
+                masterPasswordUnlock: .fixture(),
+                keyConnectorOption: nil,
+                trustedDeviceOption: nil,
+            ),
+        ))
+        stateService.activeAccount = account
+        stateService.accountCryptographicStates["1"] = .fixtureV2()
+        authService.checkMasterPasswordPolicyAfterUnlockResult = .failure(BitwardenTestError.example)
+
+        await assertAsyncDoesNotThrow {
+            try await subject.unlockVaultWithPassword(password: "password")
+        }
+
+        XCTAssertFalse(vaultTimeoutService.isLocked(userId: "1"))
+        XCTAssertEqual(stateService.masterPasswordHashes["1"], "hashed")
+        XCTAssertEqual(errorReporter.errors.last as? BitwardenTestError, .example)
     }
 
     /// `logout` throws an error with no accounts.
@@ -2657,7 +2973,6 @@ class AuthRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_bo
         stateService.accounts = [account]
         stateService.activeAccount = account
         vaultTimeoutService.isClientLocked[account.profile.userId] = false
-        biometricsRepository.setBiometricUnlockKeyThrowableError = nil
         stateService.pinProtectedUserKeyValue["1"] = "1"
         stateService.encryptedPinByUserId["1"] = "1"
         stateService.syncToAuthenticatorByUserId["1"] = true
@@ -2665,17 +2980,52 @@ class AuthRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_bo
         try await subject.logout(userInitiated: true)
 
         XCTAssertEqual([account.profile.userId], stateService.accountsLoggedOut)
-        let setArguments = biometricsRepository.setBiometricUnlockKeyReceivedArguments
-        XCTAssertEqual(setArguments?.userId, "1")
-        XCTAssertNil(setArguments?.authKey)
+        XCTAssertFalse(biometricsRepository.setBiometricUnlockKeyCalled)
         XCTAssertEqual(keychainService.deleteItemsCallsCount, 1)
         XCTAssertEqual(keychainService.deleteItemsReceivedUserId, "1")
         XCTAssertEqual(clientCertificateService.removeCertificateUserIdReceivedUserId, account.profile.userId)
+        XCTAssertTrue(fillAssistRepository.clearRulesCalled)
+        XCTAssertEqual(fillAssistRepository.clearRulesReceivedUserId, account.profile.userId)
         XCTAssertTrue(stateService.logoutAccountUserInitiated)
         XCTAssertEqual(vaultTimeoutService.removedIds, [anneAccount.profile.userId])
         XCTAssertEqual(stateService.pinProtectedUserKeyValue["1"], "1")
         XCTAssertEqual(stateService.encryptedPinByUserId["1"], "1")
         XCTAssertEqual(stateService.syncToAuthenticatorByUserId["1"], false)
+    }
+
+    /// Regression test for PM-17704: biometric unlock setting is lost after logout and re-login.
+    /// The preference flag must survive logout so the key can be silently restored on next password unlock.
+    func test_logout_thenUnlockWithPassword_preservesBiometricPreferenceAndRestoresKey() async throws {
+        let account = Account.fixture(profile: .fixture(
+            userDecryptionOptions: UserDecryptionOptions(
+                hasMasterPassword: true,
+                masterPasswordUnlock: .fixture(),
+                keyConnectorOption: nil,
+                trustedDeviceOption: nil,
+            ),
+        ))
+        stateService.accounts = [account]
+        stateService.activeAccount = account
+        stateService.accountCryptographicStates = [
+            "1": .fixtureV2(),
+        ]
+
+        // Step 1: logout — must NOT call setBiometricUnlockKey, which was clearing the preference.
+        try await subject.logout(userInitiated: true)
+
+        XCTAssertFalse(
+            biometricsRepository.setBiometricUnlockKeyCalled,
+            "logout must not clear the biometric preference",
+        )
+
+        // Step 2: re-login with master password — must reach the unlock key maintenance service
+        // that silently restores the biometric key (see `UnlockKeyMaintenanceServiceTests`).
+        try await subject.unlockVaultWithPassword(password: "password")
+
+        XCTAssertTrue(
+            unlockKeyMaintenanceService.configureBiometricUnlockIfNeededCalled,
+            "unlockVaultWithPassword must reach the biometric key restore after logout",
+        )
     }
 
     /// `logout` successfully logs out a user clearing pins because of policy Remove unlock with pin being enabled.
@@ -2684,7 +3034,6 @@ class AuthRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_bo
         stateService.accounts = [account]
         stateService.activeAccount = account
         vaultTimeoutService.isClientLocked[account.profile.userId] = false
-        biometricsRepository.setBiometricUnlockKeyThrowableError = nil
         stateService.pinProtectedUserKeyValue["1"] = "1"
         stateService.encryptedPinByUserId["1"] = "1"
         policyService.policyAppliesToUserResult[.removeUnlockWithPin] = true
@@ -2692,15 +3041,67 @@ class AuthRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_bo
         try await subject.logout(userInitiated: true)
 
         XCTAssertEqual([account.profile.userId], stateService.accountsLoggedOut)
-        let setArguments = biometricsRepository.setBiometricUnlockKeyReceivedArguments
-        XCTAssertEqual(setArguments?.userId, "1")
-        XCTAssertNil(setArguments?.authKey)
+        XCTAssertFalse(biometricsRepository.setBiometricUnlockKeyCalled)
         XCTAssertEqual(keychainService.deleteItemsCallsCount, 1)
         XCTAssertEqual(keychainService.deleteItemsReceivedUserId, "1")
         XCTAssertTrue(stateService.logoutAccountUserInitiated)
         XCTAssertEqual(vaultTimeoutService.removedIds, [anneAccount.profile.userId])
         XCTAssertNil(stateService.pinProtectedUserKeyValue["1"])
         XCTAssertNil(stateService.encryptedPinByUserId["1"])
+        XCTAssertEqual(policyService.policyAppliesToUserUserIds, ["1"])
+    }
+
+    /// `logout(userId:userInitiated:)` for an inactive user clears only that user's pins when the
+    /// Remove unlock with pin policy applies to that user.
+    func test_logout_inactiveUser_clearsInactiveUserPins() async throws {
+        stateService.accounts = [anneAccount, beeAccount]
+        stateService.activeAccount = anneAccount
+        stateService.pinProtectedUserKeyValue = ["1": "1", "2": "2"]
+        stateService.encryptedPinByUserId = ["1": "1", "2": "2"]
+        policyService.policyAppliesToUserResult[.removeUnlockWithPin] = true
+
+        try await subject.logout(userId: "2", userInitiated: false)
+
+        XCTAssertEqual(stateService.accountsLoggedOut, ["2"])
+        XCTAssertEqual(policyService.policyAppliesToUserUserIds, ["2"])
+        XCTAssertNil(stateService.pinProtectedUserKeyValue["2"])
+        XCTAssertNil(stateService.encryptedPinByUserId["2"])
+        XCTAssertEqual(stateService.pinProtectedUserKeyValue["1"], "1")
+        XCTAssertEqual(stateService.encryptedPinByUserId["1"], "1")
+    }
+
+    /// `logout(userId:userInitiated:)` for an inactive user doesn't clear any pins when the Remove
+    /// unlock with pin policy doesn't apply to that user.
+    func test_logout_inactiveUser_policyDoesNotApply() async throws {
+        stateService.accounts = [anneAccount, beeAccount]
+        stateService.activeAccount = anneAccount
+        stateService.pinProtectedUserKeyValue = ["1": "1", "2": "2"]
+        stateService.encryptedPinByUserId = ["1": "1", "2": "2"]
+        policyService.policyAppliesToUserResult[.removeUnlockWithPin] = false
+
+        try await subject.logout(userId: "2", userInitiated: false)
+
+        XCTAssertEqual(stateService.accountsLoggedOut, ["2"])
+        XCTAssertEqual(policyService.policyAppliesToUserUserIds, ["2"])
+        XCTAssertEqual(stateService.pinProtectedUserKeyValue, ["1": "1", "2": "2"])
+        XCTAssertEqual(stateService.encryptedPinByUserId, ["1": "1", "2": "2"])
+    }
+
+    /// `logout(userId:userInitiated:)` for an inactive user unsets that user's SDK-managed PIN when
+    /// the Remove unlock with pin policy applies to that user and the `sdkManagedPinUnlock` feature
+    /// flag is enabled.
+    func test_logout_inactiveUser_sdkManagedPinUnlock_clearsInactiveUserPins() async throws {
+        configService.featureFlagsBool[.sdkManagedPinUnlock] = true
+        stateService.accounts = [anneAccount, beeAccount]
+        stateService.activeAccount = anneAccount
+        policyService.policyAppliesToUserResult[.removeUnlockWithPin] = true
+
+        try await subject.logout(userId: "2", userInitiated: false)
+
+        XCTAssertEqual(stateService.accountsLoggedOut, ["2"])
+        XCTAssertEqual(policyService.policyAppliesToUserUserIds, ["2"])
+        XCTAssertTrue(clientService.mockUserCryptoManagement.mockPinSettings.unsetPinCalled)
+        XCTAssertEqual(clientService.mockUserCryptoManagementUserId, "2")
     }
 
     /// `logout` throws when clearing pins and policy Remove unlock with pin being enabled.
@@ -2734,78 +3135,61 @@ class AuthRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_bo
         }
     }
 
-    /// `unlockVaultFromLoginWithDevice()` unlocks the vault using the key returned by an approved auth request.
-    func test_unlockVaultFromLoginWithDevice_withMasterPasswordHash() async throws {
-        stateService.activeAccount = Account.fixture()
-        stateService.accountEncryptionKeys = [
-            "1": AccountEncryptionKeys(
-                accountKeys: .fixtureFilled(),
-                encryptedPrivateKey: "PRIVATE_KEY",
-                encryptedUserKey: "USER_KEY",
-            ),
-        ]
-
-        try await subject.unlockVaultFromLoginWithDevice(
-            privateKey: "AUTH_REQUEST_PRIVATE_KEY",
-            key: "KEY",
-            masterPasswordHash: "MASTER_PASSWORD_HASH",
+    /// `unlockVaultWithPassword(password:)` passes along the stored V2 upgrade token, if one exists,
+    /// when unlocking the vault.
+    func test_unlockVault_withV2UpgradeToken() async throws {
+        clientService.mockCrypto.enrollPinWithEncryptedPinReturnValue = EnrollPinResponse(
+            pinProtectedUserKeyEnvelope: "pinProtectedUserKeyEnvelope",
+            userKeyEncryptedPin: "userKeyEncryptedPin",
         )
+        stateService.activeAccount = .fixture(profile: .fixture(
+            userDecryptionOptions: UserDecryptionOptions(
+                hasMasterPassword: true,
+                masterPasswordUnlock: .fixture(),
+                keyConnectorOption: nil,
+                trustedDeviceOption: nil,
+            ),
+        ))
+        stateService.accountCryptographicStates["1"] = .fixtureV2()
+        stateService.encryptedPinByUserId["1"] = "ENCRYPTED_PIN"
+        stateService.pinUnlockRequiresPasswordAfterRestartValue = true
+        stateService.v2UpgradeTokens["1"] = V2UpgradeToken(
+            wrappedUserKey1: "WRAPPED_USER_KEY_1",
+            wrappedUserKey2: "WRAPPED_USER_KEY_2",
+        )
+
+        await assertAsyncDoesNotThrow {
+            try await subject.unlockVaultWithPassword(password: "password")
+        }
 
         XCTAssertEqual(
-            clientService.mockCrypto.initializeUserCryptoRequest,
-            InitUserCryptoRequest(
-                userId: "1",
-                kdfParams: .pbkdf2(iterations: UInt32(Constants.pbkdf2Iterations)),
-                email: "user@bitwarden.com",
-                accountCryptographicState: .v2(
-                    privateKey: "WRAPPED_PRIVATE_KEY",
-                    signedPublicKey: "SIGNED_PUBLIC_KEY",
-                    signingKey: "WRAPPED_SIGNING_KEY",
-                    securityState: "SECURITY_STATE",
-                ),
-                method: .authRequest(
-                    requestPrivateKey: "AUTH_REQUEST_PRIVATE_KEY",
-                    method: .masterKey(protectedMasterKey: "KEY", authRequestKey: "USER_KEY"),
-                ),
-                upgradeToken: nil,
-            ),
+            clientService.mockCrypto.initializeUserCryptoReceivedReq?.upgradeToken,
+            V2UpgradeToken(wrappedUserKey1: "WRAPPED_USER_KEY_1", wrappedUserKey2: "WRAPPED_USER_KEY_2"),
         )
-        XCTAssertTrue(vaultTimeoutService.unlockVaultHadUserInteraction)
     }
 
-    /// `unlockVaultFromLoginWithDevice()` unlocks the vault using the key returned by an approved
-    /// auth request without a master password hash.
-    func test_unlockVaultFromLoginWithDevice_withoutMasterPasswordHash() async throws {
+    /// `unlockVaultFromLoginWithDevice()` unlocks the vault using the key returned by an approved auth request.
+    func test_unlockVaultFromLoginWithDevice() async throws {
         stateService.activeAccount = Account.fixture()
-        stateService.accountEncryptionKeys = [
-            "1": AccountEncryptionKeys(
-                accountKeys: .fixtureFilled(),
-                encryptedPrivateKey: "PRIVATE_KEY",
-                encryptedUserKey: "USER_KEY",
-            ),
+        stateService.accountCryptographicStates = [
+            "1": .fixtureV2(),
         ]
 
         try await subject.unlockVaultFromLoginWithDevice(
             privateKey: "AUTH_REQUEST_PRIVATE_KEY",
             key: "KEY",
-            masterPasswordHash: nil,
         )
 
         XCTAssertEqual(
-            clientService.mockCrypto.initializeUserCryptoRequest,
+            clientService.mockCrypto.initializeUserCryptoReceivedReq,
             InitUserCryptoRequest(
                 userId: "1",
                 kdfParams: .pbkdf2(iterations: UInt32(Constants.pbkdf2Iterations)),
                 email: "user@bitwarden.com",
-                accountCryptographicState: .v2(
-                    privateKey: "WRAPPED_PRIVATE_KEY",
-                    signedPublicKey: "SIGNED_PUBLIC_KEY",
-                    signingKey: "WRAPPED_SIGNING_KEY",
-                    securityState: "SECURITY_STATE",
-                ),
+                accountCryptographicState: .fixtureV2(),
                 method: .authRequest(
                     requestPrivateKey: "AUTH_REQUEST_PRIVATE_KEY",
-                    method: .userKey(protectedUserKey: "KEY"),
+                    protectedUserKey: "KEY",
                 ),
                 upgradeToken: nil,
             ),
@@ -2814,10 +3198,26 @@ class AuthRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_bo
         XCTAssertEqual(stateService.manuallyLockedAccounts["1"], false)
     }
 
+    /// `unlockVaultFromLoginWithDevice` reaches the unlock key maintenance service that restores
+    /// the biometric key when biometrics was previously enabled (see `UnlockKeyMaintenanceServiceTests`
+    /// for the restore logic itself).
+    func test_unlockVaultFromLoginWithDevice_restoresBiometricKeyWhenEnabled() async throws {
+        stateService.activeAccount = Account.fixture()
+        stateService.accountCryptographicStates = [
+            "1": .fixtureV2(),
+        ]
+
+        try await subject.unlockVaultFromLoginWithDevice(
+            privateKey: "AUTH_REQUEST_PRIVATE_KEY",
+            key: "KEY",
+        )
+
+        XCTAssertTrue(unlockKeyMaintenanceService.configureBiometricUnlockIfNeededCalled)
+    }
+
     // `unlockVaultWithPassword(_:)` unlocks the vault with the user's password and clears an
     // existing PIN if `enrollPinWithEncryptedPin(encryptedPin:)` fails.
     func test_unlockVaultWithPassword_enrollPinWithEncryptedPinError() async throws {
-        // swiftlint:disable:previous function_body_length
         let account = Account.fixture(profile: .fixture(
             userDecryptionOptions: UserDecryptionOptions(
                 hasMasterPassword: true,
@@ -2826,14 +3226,10 @@ class AuthRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_bo
                 trustedDeviceOption: nil,
             ),
         ))
-        clientService.mockCrypto.enrollPinWithEncryptedPinResult = .failure(BitwardenTestError.example)
+        clientService.mockCrypto.enrollPinWithEncryptedPinThrowableError = BitwardenTestError.example
         stateService.activeAccount = account
-        stateService.accountEncryptionKeys = [
-            "1": AccountEncryptionKeys(
-                accountKeys: .fixtureFilled(),
-                encryptedPrivateKey: "PRIVATE_KEY",
-                encryptedUserKey: "USER_KEY",
-            ),
+        stateService.accountCryptographicStates = [
+            "1": .fixtureV2(),
         ]
         stateService.encryptedPinByUserId[account.profile.userId] = "encryptedPin"
         stateService.pinProtectedUserKeyEnvelopeValue[account.profile.userId] = "pinProtectedUserKeyEnvelope"
@@ -2841,17 +3237,12 @@ class AuthRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_bo
         try await subject.unlockVaultWithPassword(password: "password")
 
         XCTAssertEqual(
-            clientService.mockCrypto.initializeUserCryptoRequest,
+            clientService.mockCrypto.initializeUserCryptoReceivedReq,
             InitUserCryptoRequest(
                 userId: "1",
                 kdfParams: .pbkdf2(iterations: UInt32(Constants.pbkdf2Iterations)),
                 email: "user@bitwarden.com",
-                accountCryptographicState: .v2(
-                    privateKey: "WRAPPED_PRIVATE_KEY",
-                    signedPublicKey: "SIGNED_PUBLIC_KEY",
-                    signingKey: "WRAPPED_SIGNING_KEY",
-                    securityState: "SECURITY_STATE",
-                ),
+                accountCryptographicState: .fixtureV2(),
                 method: .masterPasswordUnlock(
                     password: "password",
                     masterPasswordUnlock: MasterPasswordUnlockData(
@@ -2868,7 +3259,7 @@ class AuthRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_bo
         XCTAssertEqual(stateService.manuallyLockedAccounts["1"], false)
 
         // Existing PIN is cleared if enrolling the PIN fails.
-        XCTAssertEqual(clientService.mockCrypto.enrollPinWithEncryptedPinEncryptedPin, "encryptedPin")
+        XCTAssertEqual(clientService.mockCrypto.enrollPinWithEncryptedPinReceivedEncryptedPin, "encryptedPin")
         XCTAssertNil(stateService.accountVolatileData["1"]?.pinProtectedUserKey)
         XCTAssertNil(stateService.encryptedPinByUserId["1"])
         XCTAssertNil(stateService.pinProtectedUserKeyValue["1"])
@@ -2881,7 +3272,6 @@ class AuthRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_bo
     // `unlockVaultWithPassword(_:)` unlocks the vault with the user's password and migrates the
     // legacy pin keys.
     func test_unlockVaultWithPassword_migratesPinProtectedUserKey() async throws {
-        // swiftlint:disable:previous function_body_length
         let account = Account.fixture(profile: .fixture(
             userDecryptionOptions: UserDecryptionOptions(
                 hasMasterPassword: true,
@@ -2890,19 +3280,13 @@ class AuthRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_bo
                 trustedDeviceOption: nil,
             ),
         ))
-        clientService.mockCrypto.enrollPinWithEncryptedPinResult = .success(
-            EnrollPinResponse(
-                pinProtectedUserKeyEnvelope: "pinProtectedUserKeyEnvelope",
-                userKeyEncryptedPin: "userKeyEncryptedPin",
-            ),
+        clientService.mockCrypto.enrollPinWithEncryptedPinReturnValue = EnrollPinResponse(
+            pinProtectedUserKeyEnvelope: "pinProtectedUserKeyEnvelope",
+            userKeyEncryptedPin: "userKeyEncryptedPin",
         )
         stateService.activeAccount = account
-        stateService.accountEncryptionKeys = [
-            "1": AccountEncryptionKeys(
-                accountKeys: .fixtureFilled(),
-                encryptedPrivateKey: "PRIVATE_KEY",
-                encryptedUserKey: "USER_KEY",
-            ),
+        stateService.accountCryptographicStates = [
+            "1": .fixtureV2(),
         ]
         stateService.encryptedPinByUserId[account.profile.userId] = "encryptedPin"
         stateService.pinProtectedUserKeyValue[account.profile.userId] = "pinProtectedUserKey"
@@ -2910,17 +3294,12 @@ class AuthRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_bo
         try await subject.unlockVaultWithPassword(password: "password")
 
         XCTAssertEqual(
-            clientService.mockCrypto.initializeUserCryptoRequest,
+            clientService.mockCrypto.initializeUserCryptoReceivedReq,
             InitUserCryptoRequest(
                 userId: "1",
                 kdfParams: .pbkdf2(iterations: UInt32(Constants.pbkdf2Iterations)),
                 email: "user@bitwarden.com",
-                accountCryptographicState: .v2(
-                    privateKey: "WRAPPED_PRIVATE_KEY",
-                    signedPublicKey: "SIGNED_PUBLIC_KEY",
-                    signingKey: "WRAPPED_SIGNING_KEY",
-                    securityState: "SECURITY_STATE",
-                ),
+                accountCryptographicState: .fixtureV2(),
                 method: .masterPasswordUnlock(
                     password: "password",
                     masterPasswordUnlock: MasterPasswordUnlockData(
@@ -2937,7 +3316,7 @@ class AuthRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_bo
         XCTAssertEqual(stateService.manuallyLockedAccounts["1"], false)
 
         // Existing pin is migrated to pin protected key envelope.
-        XCTAssertEqual(clientService.mockCrypto.enrollPinWithEncryptedPinEncryptedPin, "encryptedPin")
+        XCTAssertEqual(clientService.mockCrypto.enrollPinWithEncryptedPinReceivedEncryptedPin, "encryptedPin")
         XCTAssertNil(stateService.accountVolatileData["1"]?.pinProtectedUserKey)
         XCTAssertEqual(stateService.encryptedPinByUserId["1"], "userKeyEncryptedPin")
         XCTAssertEqual(stateService.pinProtectedUserKeyEnvelopeValue["1"], "pinProtectedUserKeyEnvelope")
@@ -2950,7 +3329,6 @@ class AuthRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_bo
     // `unlockVaultWithPassword(_:)` unlocks the vault with the user's password and sets the
     // PIN-protected user key in memory.
     func test_unlockVaultWithPassword_setsPinProtectedUserKeyInMemory() async throws {
-        // swiftlint:disable:previous function_body_length
         let account = Account.fixture(profile: .fixture(
             userDecryptionOptions: UserDecryptionOptions(
                 hasMasterPassword: true,
@@ -2959,19 +3337,13 @@ class AuthRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_bo
                 trustedDeviceOption: nil,
             ),
         ))
-        clientService.mockCrypto.enrollPinWithEncryptedPinResult = .success(
-            EnrollPinResponse(
-                pinProtectedUserKeyEnvelope: "pinProtectedUserKeyEnvelope",
-                userKeyEncryptedPin: "userKeyEncryptedPin",
-            ),
+        clientService.mockCrypto.enrollPinWithEncryptedPinReturnValue = EnrollPinResponse(
+            pinProtectedUserKeyEnvelope: "pinProtectedUserKeyEnvelope",
+            userKeyEncryptedPin: "userKeyEncryptedPin",
         )
         stateService.activeAccount = account
-        stateService.accountEncryptionKeys = [
-            "1": AccountEncryptionKeys(
-                accountKeys: .fixtureFilled(),
-                encryptedPrivateKey: "PRIVATE_KEY",
-                encryptedUserKey: "USER_KEY",
-            ),
+        stateService.accountCryptographicStates = [
+            "1": .fixtureV2(),
         ]
         stateService.encryptedPinByUserId[account.profile.userId] = "encryptedPin"
         stateService.pinUnlockRequiresPasswordAfterRestartValue = true
@@ -2979,17 +3351,12 @@ class AuthRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_bo
         try await subject.unlockVaultWithPassword(password: "password")
 
         XCTAssertEqual(
-            clientService.mockCrypto.initializeUserCryptoRequest,
+            clientService.mockCrypto.initializeUserCryptoReceivedReq,
             InitUserCryptoRequest(
                 userId: "1",
                 kdfParams: .pbkdf2(iterations: UInt32(Constants.pbkdf2Iterations)),
                 email: "user@bitwarden.com",
-                accountCryptographicState: .v2(
-                    privateKey: "WRAPPED_PRIVATE_KEY",
-                    signedPublicKey: "SIGNED_PUBLIC_KEY",
-                    signingKey: "WRAPPED_SIGNING_KEY",
-                    securityState: "SECURITY_STATE",
-                ),
+                accountCryptographicState: .fixtureV2(),
                 method: .masterPasswordUnlock(
                     password: "password",
                     masterPasswordUnlock: MasterPasswordUnlockData(
@@ -3005,7 +3372,7 @@ class AuthRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_bo
         XCTAssertTrue(vaultTimeoutService.unlockVaultHadUserInteraction)
         XCTAssertEqual(stateService.manuallyLockedAccounts["1"], false)
 
-        XCTAssertEqual(clientService.mockCrypto.enrollPinWithEncryptedPinEncryptedPin, "encryptedPin")
+        XCTAssertEqual(clientService.mockCrypto.enrollPinWithEncryptedPinReceivedEncryptedPin, "encryptedPin")
         XCTAssertEqual(stateService.accountVolatileData["1"]?.pinProtectedUserKey, "pinProtectedUserKeyEnvelope")
         XCTAssertEqual(stateService.encryptedPinByUserId["1"], "encryptedPin")
         XCTAssertNil(stateService.pinProtectedUserKeyEnvelopeValue["1"])
@@ -3018,19 +3385,13 @@ class AuthRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_bo
     /// `unlockVaultWithPIN(_:)` unlocks the vault with the user's PIN and migrates the legacy pin keys.
     func test_unlockVaultWithPIN_pinProtectedUserKey_migratesPinProtectedUserKey() async throws {
         let account = Account.fixture()
-        clientService.mockCrypto.enrollPinWithEncryptedPinResult = .success(
-            EnrollPinResponse(
-                pinProtectedUserKeyEnvelope: "pinProtectedUserKeyEnvelope",
-                userKeyEncryptedPin: "userKeyEncryptedPin",
-            ),
+        clientService.mockCrypto.enrollPinWithEncryptedPinReturnValue = EnrollPinResponse(
+            pinProtectedUserKeyEnvelope: "pinProtectedUserKeyEnvelope",
+            userKeyEncryptedPin: "userKeyEncryptedPin",
         )
         stateService.activeAccount = account
-        stateService.accountEncryptionKeys = [
-            "1": AccountEncryptionKeys(
-                accountKeys: .fixtureFilled(),
-                encryptedPrivateKey: "PRIVATE_KEY",
-                encryptedUserKey: "USER_KEY",
-            ),
+        stateService.accountCryptographicStates = [
+            "1": .fixtureV2(),
         ]
         stateService.encryptedPinByUserId[account.profile.userId] = "encryptedPin"
         stateService.pinProtectedUserKeyValue[account.profile.userId] = "pinProtectedUserKey"
@@ -3038,17 +3399,12 @@ class AuthRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_bo
         try await subject.unlockVaultWithPIN(pin: "123")
 
         XCTAssertEqual(
-            clientService.mockCrypto.initializeUserCryptoRequest,
+            clientService.mockCrypto.initializeUserCryptoReceivedReq,
             InitUserCryptoRequest(
                 userId: "1",
                 kdfParams: .pbkdf2(iterations: UInt32(Constants.pbkdf2Iterations)),
                 email: "user@bitwarden.com",
-                accountCryptographicState: .v2(
-                    privateKey: "WRAPPED_PRIVATE_KEY",
-                    signedPublicKey: "SIGNED_PUBLIC_KEY",
-                    signingKey: "WRAPPED_SIGNING_KEY",
-                    securityState: "SECURITY_STATE",
-                ),
+                accountCryptographicState: .fixtureV2(),
                 method: .pin(pin: "123", pinProtectedUserKey: "pinProtectedUserKey"),
                 upgradeToken: nil,
             ),
@@ -3058,7 +3414,7 @@ class AuthRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_bo
         XCTAssertEqual(stateService.manuallyLockedAccounts["1"], false)
 
         // Existing pin is migrated to pin protected key envelope.
-        XCTAssertEqual(clientService.mockCrypto.enrollPinWithEncryptedPinEncryptedPin, "encryptedPin")
+        XCTAssertEqual(clientService.mockCrypto.enrollPinWithEncryptedPinReceivedEncryptedPin, "encryptedPin")
         XCTAssertEqual(stateService.pinProtectedUserKeyEnvelopeValue["1"], "pinProtectedUserKeyEnvelope")
         XCTAssertEqual(stateService.encryptedPinByUserId["1"], "userKeyEncryptedPin")
         XCTAssertEqual(flightRecorder.logMessages, [
@@ -3071,29 +3427,20 @@ class AuthRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_bo
     func test_unlockVaultWithPIN_pinProtectedUserKeyEnvelope() async throws {
         let account = Account.fixture()
         stateService.activeAccount = account
-        stateService.accountEncryptionKeys = [
-            "1": AccountEncryptionKeys(
-                accountKeys: .fixtureFilled(),
-                encryptedPrivateKey: "PRIVATE_KEY",
-                encryptedUserKey: "USER_KEY",
-            ),
+        stateService.accountCryptographicStates = [
+            "1": .fixtureV2(),
         ]
         stateService.pinProtectedUserKeyEnvelopeValue[account.profile.userId] = "pinProtectedUserKeyEnvelope"
 
         try await subject.unlockVaultWithPIN(pin: "123")
 
         XCTAssertEqual(
-            clientService.mockCrypto.initializeUserCryptoRequest,
+            clientService.mockCrypto.initializeUserCryptoReceivedReq,
             InitUserCryptoRequest(
                 userId: "1",
                 kdfParams: .pbkdf2(iterations: UInt32(Constants.pbkdf2Iterations)),
                 email: "user@bitwarden.com",
-                accountCryptographicState: .v2(
-                    privateKey: "WRAPPED_PRIVATE_KEY",
-                    signedPublicKey: "SIGNED_PUBLIC_KEY",
-                    signingKey: "WRAPPED_SIGNING_KEY",
-                    securityState: "SECURITY_STATE",
-                ),
+                accountCryptographicState: .fixtureV2(),
                 method: .pinEnvelope(pin: "123", pinProtectedUserKeyEnvelope: "pinProtectedUserKeyEnvelope"),
                 upgradeToken: nil,
             ),
@@ -3101,6 +3448,122 @@ class AuthRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_bo
         XCTAssertFalse(vaultTimeoutService.isLocked(userId: "1"))
         XCTAssertTrue(vaultTimeoutService.unlockVaultHadUserInteraction)
         XCTAssertEqual(stateService.manuallyLockedAccounts["1"], false)
+    }
+
+    /// `unlockVaultWithPIN(_:)` unlocks the vault via the SDK-managed PIN state when the
+    /// `sdkManagedPinUnlock` feature flag is enabled and a pin protected user key envelope exists.
+    func test_unlockVaultWithPIN_sdkManagedPinUnlock() async throws {
+        configService.featureFlagsBool[.sdkManagedPinUnlock] = true
+        let account = Account.fixture()
+        stateService.activeAccount = account
+        stateService.accountCryptographicStates = ["1": .fixtureV2()]
+        stateService.pinProtectedUserKeyEnvelopeValue[account.profile.userId] = "pinProtectedUserKeyEnvelope"
+
+        try await subject.unlockVaultWithPIN(pin: "123")
+
+        XCTAssertEqual(
+            clientService.mockCrypto.initializeUserCryptoReceivedReq,
+            InitUserCryptoRequest(
+                userId: "1",
+                kdfParams: .pbkdf2(iterations: UInt32(Constants.pbkdf2Iterations)),
+                email: "user@bitwarden.com",
+                accountCryptographicState: .fixtureV2(),
+                method: .pinState(pin: "123"),
+                upgradeToken: nil,
+            ),
+        )
+        XCTAssertFalse(vaultTimeoutService.isLocked(userId: "1"))
+        XCTAssertTrue(vaultTimeoutService.unlockVaultHadUserInteraction)
+        XCTAssertEqual(stateService.manuallyLockedAccounts["1"], false)
+    }
+
+    /// `unlockVaultWithPIN(_:)` still unlocks via the legacy pin protected user key (and migrates
+    /// it to an envelope) when the `sdkManagedPinUnlock` feature flag is enabled but the user
+    /// hasn't yet been migrated to a pin protected user key envelope. The SDK state bridge never
+    /// exposes the legacy key, so `.pinState` would fail for these users if it were used instead.
+    func test_unlockVaultWithPIN_sdkManagedPinUnlock_migratesLegacyPinProtectedUserKey() async throws {
+        configService.featureFlagsBool[.sdkManagedPinUnlock] = true
+        let account = Account.fixture()
+        clientService.mockCrypto.enrollPinWithEncryptedPinReturnValue = EnrollPinResponse(
+            pinProtectedUserKeyEnvelope: "pinProtectedUserKeyEnvelope",
+            userKeyEncryptedPin: "userKeyEncryptedPin",
+        )
+        stateService.activeAccount = account
+        stateService.accountCryptographicStates = [
+            "1": .fixtureV2(),
+        ]
+        stateService.encryptedPinByUserId[account.profile.userId] = "encryptedPin"
+        stateService.pinProtectedUserKeyValue[account.profile.userId] = "pinProtectedUserKey"
+
+        try await subject.unlockVaultWithPIN(pin: "123")
+
+        XCTAssertEqual(
+            clientService.mockCrypto.initializeUserCryptoReceivedReq,
+            InitUserCryptoRequest(
+                userId: "1",
+                kdfParams: .pbkdf2(iterations: UInt32(Constants.pbkdf2Iterations)),
+                email: "user@bitwarden.com",
+                accountCryptographicState: .fixtureV2(),
+                method: .pin(pin: "123", pinProtectedUserKey: "pinProtectedUserKey"),
+                upgradeToken: nil,
+            ),
+        )
+        XCTAssertFalse(vaultTimeoutService.isLocked(userId: "1"))
+        XCTAssertTrue(vaultTimeoutService.unlockVaultHadUserInteraction)
+        XCTAssertEqual(stateService.manuallyLockedAccounts["1"], false)
+
+        // Existing pin is migrated to pin protected key envelope, bringing the SDK-managed
+        // state bridge in sync for subsequent unlocks.
+        XCTAssertEqual(clientService.mockCrypto.enrollPinWithEncryptedPinReceivedEncryptedPin, "encryptedPin")
+        XCTAssertEqual(stateService.pinProtectedUserKeyEnvelopeValue["1"], "pinProtectedUserKeyEnvelope")
+        XCTAssertEqual(stateService.encryptedPinByUserId["1"], "userKeyEncryptedPin")
+        XCTAssertEqual(flightRecorder.logMessages, [
+            "[Auth] Vault unlocked, method: PIN",
+            "[Auth] Migrated from legacy PIN to PIN-protected user key envelope",
+        ])
+    }
+
+    /// `unlockVaultWithPassword` calls the unlock key maintenance service to configure biometric
+    /// unlock and refresh the stale never-lock key, but not the biometric key, since password
+    /// isn't a biometric unlock. The maintenance logic itself (missing vs. stale vs. current key
+    /// handling) is covered by `UnlockKeyMaintenanceServiceTests`.
+    func test_unlockVaultWithPassword_callsUnlockKeyMaintenanceService() async throws {
+        let account = Account.fixture(profile: .fixture(
+            userDecryptionOptions: UserDecryptionOptions(
+                hasMasterPassword: true,
+                masterPasswordUnlock: .fixture(),
+                keyConnectorOption: nil,
+                trustedDeviceOption: nil,
+            ),
+        ))
+        stateService.activeAccount = account
+        stateService.accountCryptographicStates = [
+            "1": .fixtureV2(),
+        ]
+
+        try await subject.unlockVaultWithPassword(password: "password")
+
+        XCTAssertTrue(unlockKeyMaintenanceService.configureBiometricUnlockIfNeededCalled)
+        XCTAssertFalse(unlockKeyMaintenanceService.refreshBiometricUnlockKeyIfStaleCalled)
+        XCTAssertTrue(unlockKeyMaintenanceService.refreshNeverLockKeyIfStaleCalled)
+    }
+
+    /// `unlockVaultWithPIN` calls the unlock key maintenance service to configure biometric unlock
+    /// and refresh the stale never-lock key, but not the biometric key, since PIN isn't a
+    /// biometric unlock. The maintenance logic itself is covered by `UnlockKeyMaintenanceServiceTests`.
+    func test_unlockVaultWithPIN_callsUnlockKeyMaintenanceService() async throws {
+        let account = Account.fixture()
+        stateService.activeAccount = account
+        stateService.accountCryptographicStates = [
+            "1": .fixtureV2(),
+        ]
+        stateService.pinProtectedUserKeyEnvelopeValue[account.profile.userId] = "pinProtectedUserKeyEnvelope"
+
+        try await subject.unlockVaultWithPIN(pin: "1234")
+
+        XCTAssertTrue(unlockKeyMaintenanceService.configureBiometricUnlockIfNeededCalled)
+        XCTAssertFalse(unlockKeyMaintenanceService.refreshBiometricUnlockKeyIfStaleCalled)
+        XCTAssertTrue(unlockKeyMaintenanceService.refreshNeverLockKeyIfStaleCalled)
     }
 
     /// `unlockVaultWithPIN(_:)` throws an error if there's no pin.
@@ -3113,8 +3576,8 @@ class AuthRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_bo
 
     /// `updateMasterPassword()` rethrows an error if an error occurs.
     func test_updateMasterPassword_error() async throws {
-        clientService.mockCrypto.makeUpdatePasswordResult = .failure(BitwardenTestError.example)
-        stateService.activeAccount = .fixture()
+        clientService.mockCrypto.makeUpdatePasswordThrowableError = BitwardenTestError.example
+        stateService.activeAccount = .fixtureWithMasterPasswordUnlock()
 
         await assertAsyncThrows(error: BitwardenTestError.example) {
             try await subject.updateMasterPassword(
@@ -3126,18 +3589,83 @@ class AuthRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_bo
         }
     }
 
+    /// `updateMasterPassword()` throws an error when the account's master password unlock data is
+    /// missing.
+    func test_updateMasterPassword_errorWhenMasterPasswordUnlockMissing() async throws {
+        stateService.activeAccount = .fixture()
+
+        await assertAsyncThrows(error: AuthError.missingMasterPasswordUnlockData) {
+            try await subject.updateMasterPassword(
+                currentPassword: "PASSWORD",
+                newPassword: "NEW_PASSWORD",
+                passwordHint: "PASSWORD_HINT",
+                reason: .weakMasterPasswordOnLogin,
+            )
+        }
+    }
+
+    /// `updateMasterPassword()` uses the salt from the account's master password unlock data,
+    /// when available, instead of the user's email.
+    func test_updateMasterPassword_usesMasterPasswordUnlockSalt() async throws {
+        client.result = .httpSuccess(testData: .emptyResponse)
+        clientService.mockCrypto.makeUpdatePasswordReturnValue = UpdatePasswordResponse(
+            passwordHash: "NEW_PASSWORD_HASH",
+            newKey: "NEW_KEY",
+        )
+        stateService.activeAccount = .fixture(
+            profile: .fixture(
+                kdfIterations: 500_000,
+                userDecryptionOptions: UserDecryptionOptions(
+                    hasMasterPassword: true,
+                    masterPasswordUnlock: .fixture(iterations: 600_000, salt: "UNLOCK_SALT"),
+                    keyConnectorOption: nil,
+                    trustedDeviceOption: nil,
+                ),
+            ),
+        )
+        stateService.forcePasswordResetReason["1"] = .adminForcePasswordReset
+
+        try await subject.updateMasterPassword(
+            currentPassword: "PASSWORD",
+            newPassword: "NEW_PASSWORD",
+            passwordHint: "PASSWORD_HINT",
+            reason: .weakMasterPasswordOnLogin,
+        )
+
+        XCTAssertEqual(clientService.mockAuth.hashPasswordReceivedArguments?.email, "UNLOCK_SALT")
+        XCTAssertEqual(clientService.mockAuth.hashPasswordReceivedArguments?.kdfParams, .pbkdf2(iterations: 600_000))
+
+        XCTAssertEqual(client.requests.count, 1)
+        let body = try XCTUnwrap(client.requests[0].body)
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
+        let authenticationData = try XCTUnwrap(json["authenticationData"] as? [String: Any])
+        let authenticationKdf = try XCTUnwrap(authenticationData["kdf"] as? [String: Any])
+        XCTAssertEqual(authenticationData["salt"] as? String, "UNLOCK_SALT")
+        XCTAssertEqual(authenticationKdf["iterations"] as? Int, 600_000)
+        let unlockData = try XCTUnwrap(json["unlockData"] as? [String: Any])
+        let unlockKdf = try XCTUnwrap(unlockData["kdf"] as? [String: Any])
+        XCTAssertEqual(unlockData["salt"] as? String, "UNLOCK_SALT")
+        XCTAssertEqual(unlockKdf["iterations"] as? Int, 600_000)
+
+        XCTAssertEqual(
+            stateService.masterPasswordUnlockByUserId["1"],
+            MasterPasswordUnlockResponseModel(
+                kdf: KdfConfig(kdfType: .pbkdf2sha256, iterations: 600_000),
+                masterKeyEncryptedUserKey: "NEW_KEY",
+                salt: "UNLOCK_SALT",
+            ),
+        )
+        XCTAssertTrue(errorReporter.errors.isEmpty)
+    }
+
     /// `updateMasterPassword()` performs the API request to update the user's password.
     func test_updateMasterPassword_weakMasterPasswordOnLogin() async throws {
         client.result = .httpSuccess(testData: .emptyResponse)
-        clientService.mockCrypto.makeUpdatePasswordResult = .success(
-            UpdatePasswordResponse(passwordHash: "NEW_PASSWORD_HASH", newKey: "NEW_KEY"),
+        clientService.mockCrypto.makeUpdatePasswordReturnValue = UpdatePasswordResponse(
+            passwordHash: "NEW_PASSWORD_HASH",
+            newKey: "NEW_KEY",
         )
-        stateService.accountEncryptionKeys["1"] = AccountEncryptionKeys(
-            accountKeys: .fixtureFilled(),
-            encryptedPrivateKey: "PRIVATE_KEY",
-            encryptedUserKey: "KEY",
-        )
-        stateService.activeAccount = .fixture()
+        stateService.activeAccount = .fixtureWithMasterPasswordUnlock()
         stateService.masterPasswordHashes["1"] = "MASTER_PASSWORD_HASH"
         stateService.forcePasswordResetReason["1"] = .adminForcePasswordReset
 
@@ -3148,7 +3676,7 @@ class AuthRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_bo
             reason: .weakMasterPasswordOnLogin,
         )
 
-        XCTAssertEqual(clientService.mockCrypto.makeUpdatePasswordNewPassword, "NEW_PASSWORD")
+        XCTAssertEqual(clientService.mockCrypto.makeUpdatePasswordReceivedNewPassword, "NEW_PASSWORD")
 
         XCTAssertEqual(client.requests.count, 1)
         XCTAssertNotNil(client.requests[0].body)
@@ -3157,63 +3685,74 @@ class AuthRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_bo
 
         XCTAssertEqual(stateService.masterPasswordHashes["1"], "NEW_PASSWORD_HASH")
         XCTAssertEqual(
-            stateService.accountEncryptionKeys["1"],
-            AccountEncryptionKeys(
-                accountKeys: .fixtureFilled(),
-                encryptedPrivateKey: "PRIVATE_KEY",
-                encryptedUserKey: "NEW_KEY",
+            stateService.masterPasswordUnlockByUserId["1"],
+            MasterPasswordUnlockResponseModel(
+                kdf: KdfConfig(kdfType: .pbkdf2sha256, iterations: Constants.pbkdf2Iterations),
+                masterKeyEncryptedUserKey: "NEW_KEY",
+                salt: "SALT",
             ),
         )
         XCTAssertNil(stateService.forcePasswordResetReason["1"])
+        XCTAssertTrue(errorReporter.errors.isEmpty)
     }
 
     /// `validatePassword(_:)` returns `true` if the master password matches the stored password hash.
     func test_validatePassword() async throws {
         stateService.activeAccount = .fixture(profile: .fixture(userId: "1"))
         stateService.masterPasswordHashes["1"] = "wxyz4321"
-        clientService.mockAuth.validatePasswordResult = true
+        clientService.mockAuth.validatePasswordReturnValue = true
 
         let isValid = try await subject.validatePassword("test1234")
 
         XCTAssertTrue(isValid)
-        XCTAssertEqual(clientService.mockAuth.validatePasswordPassword, "test1234")
-        XCTAssertEqual(clientService.mockAuth.validatePasswordPasswordHash, "wxyz4321")
+        XCTAssertEqual(clientService.mockAuth.validatePasswordReceivedArguments?.password, "test1234")
+        XCTAssertEqual(clientService.mockAuth.validatePasswordReceivedArguments?.passwordHash, "wxyz4321")
     }
 
     /// `validatePassword(_:)` validates the password with the user key and sets the master password
     /// hash if successful.
     func test_validatePassword_noPasswordHash() async throws {
-        stateService.activeAccount = .fixture(profile: .fixture(userId: "1"))
-        stateService.accountEncryptionKeys["1"] = AccountEncryptionKeys(
-            accountKeys: .fixtureFilled(),
-            encryptedPrivateKey: "PRIVATE_KEY",
-            encryptedUserKey: "KEY",
+        stateService.activeAccount = .fixture(
+            profile: .fixture(
+                userDecryptionOptions: UserDecryptionOptions(
+                    hasMasterPassword: true,
+                    masterPasswordUnlock: .fixture(masterKeyEncryptedUserKey: "KEY"),
+                    keyConnectorOption: nil,
+                    trustedDeviceOption: nil,
+                ),
+                userId: "1",
+            ),
         )
-        clientService.mockAuth.validatePasswordUserKeyResult = .success("MASTER_PASSWORD_HASH")
+        clientService.mockAuth.validatePasswordUserKeyReturnValue = "MASTER_PASSWORD_HASH"
 
         let isValid = try await subject.validatePassword("test1234")
 
         XCTAssertTrue(isValid)
-        XCTAssertEqual(clientService.mockAuth.validatePasswordUserKeyPassword, "test1234")
-        XCTAssertEqual(clientService.mockAuth.validatePasswordUserKeyEncryptedUserKey, "KEY")
+        XCTAssertEqual(clientService.mockAuth.validatePasswordUserKeyReceivedArguments?.password, "test1234")
+        XCTAssertEqual(clientService.mockAuth.validatePasswordUserKeyReceivedArguments?.encryptedUserKey, "KEY")
         XCTAssertEqual(stateService.masterPasswordHashes["1"], "MASTER_PASSWORD_HASH")
     }
 
     /// `validatePassword(_:)` returns `false` if validating the password with the user key fails.
     func test_validatePassword_noPasswordHash_invalidPassword() async throws {
-        stateService.activeAccount = .fixture(profile: .fixture(userId: "1"))
-        stateService.accountEncryptionKeys["1"] = AccountEncryptionKeys(
-            accountKeys: .fixtureFilled(),
-            encryptedPrivateKey: "PRIVATE_KEY",
-            encryptedUserKey: "KEY",
+        stateService.activeAccount = .fixture(
+            profile: .fixture(
+                userDecryptionOptions: UserDecryptionOptions(
+                    hasMasterPassword: true,
+                    masterPasswordUnlock: .fixture(masterKeyEncryptedUserKey: "KEY"),
+                    keyConnectorOption: nil,
+                    trustedDeviceOption: nil,
+                ),
+                userId: "1",
+            ),
         )
-        clientService.mockAuth.validatePasswordUserKeyResult = .failure(BitwardenTestError.example)
+        clientService.mockAuth.validatePasswordUserKeyThrowableError = BitwardenTestError.example
 
         let isValid = try await subject.validatePassword("not the password")
 
         XCTAssertFalse(isValid)
-        XCTAssertEqual(clientService.mockAuth.validatePasswordUserKeyPassword, "not the password")
-        XCTAssertEqual(clientService.mockAuth.validatePasswordUserKeyEncryptedUserKey, "KEY")
+        XCTAssertEqual(clientService.mockAuth.validatePasswordUserKeyReceivedArguments?.password, "not the password")
+        XCTAssertEqual(clientService.mockAuth.validatePasswordUserKeyReceivedArguments?.encryptedUserKey, "KEY")
         XCTAssertNil(stateService.masterPasswordHashes["1"])
     }
 
@@ -3221,7 +3760,7 @@ class AuthRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_bo
     func test_validatePassword_notValid() async throws {
         stateService.activeAccount = .fixture(profile: .fixture(userId: "1"))
         stateService.masterPasswordHashes["1"] = "wxyz4321"
-        clientService.mockAuth.validatePasswordResult = false
+        clientService.mockAuth.validatePasswordReturnValue = false
 
         let isValid = try await subject.validatePassword("not the password")
 
@@ -3232,77 +3771,61 @@ class AuthRepositoryTests: BitwardenTestCase { // swiftlint:disable:this type_bo
     func test_validatePin() async throws {
         let account = Account.fixture()
         stateService.activeAccount = account
-        stateService.pinProtectedUserKeyValue[account.profile.userId] = "123"
+        stateService.pinProtectedUserKeyEnvelopeValue[account.profile.userId] = "ENVELOPE"
 
-        clientService.mockAuth.validatePinResult = .success(true)
+        clientService.mockAuth.validatePinProtectedUserKeyEnvelopeReturnValue = true
 
         let isPinValid = try await subject.validatePin(pin: "123")
 
         XCTAssertTrue(isPinValid)
-    }
-
-    /// `validatePin(_:)` returns `false` if the there is no active account.
-    func test_validatePin_noActiveAccount() async throws {
-        let isPinValid = try await subject.validatePin(pin: "123")
-
-        XCTAssertFalse(isPinValid)
-    }
-
-    /// `validatePin(_:)` returns `false` if the there is no pin protected user key.
-    func test_validatePin_noPinProtectedUserKey() async throws {
-        let account = Account.fixture()
-        stateService.activeAccount = account
-
-        let isPinValid = try await subject.validatePin(pin: "123")
-
-        XCTAssertFalse(isPinValid)
+        XCTAssertEqual(
+            clientService.mockAuth.validatePinProtectedUserKeyEnvelopeReceivedArguments?.pin,
+            "123",
+        )
+        XCTAssertEqual(
+            clientService.mockAuth.validatePinProtectedUserKeyEnvelopeReceivedArguments?.pinProtectedUserKeyEnvelope,
+            "ENVELOPE",
+        )
     }
 
     /// `validatePin(_:)` returns `false` if the pin is not valid.
     func test_validatePin_notValid() async throws {
         let account = Account.fixture()
         stateService.activeAccount = account
+        stateService.pinProtectedUserKeyEnvelopeValue[account.profile.userId] = "ENVELOPE"
 
-        stateService.pinProtectedUserKeyValue[account.profile.userId] = "123"
-
-        clientService.mockAuth.validatePinResult = .success(false)
+        clientService.mockAuth.validatePinProtectedUserKeyEnvelopeReturnValue = false
 
         let isPinValid = try await subject.validatePin(pin: "123")
 
         XCTAssertFalse(isPinValid)
     }
 
-    /// `validatePin(_:)` throws when validating.
-    func test_validatePin_throws() async throws {
-        let account = Account.fixture()
-        stateService.activeAccount = account
+    /// `validatePin(_:)` validates via the SDK-managed PIN settings client when the
+    /// `sdkManagedPinUnlock` feature flag is enabled.
+    func test_validatePin_sdkManagedPinUnlock() async throws {
+        configService.featureFlagsBool[.sdkManagedPinUnlock] = true
+        stateService.activeAccount = .fixture()
+        clientService.mockUserCryptoManagement.mockPinSettings.validatePinReturnValue = true
 
-        stateService.pinProtectedUserKeyValue[account.profile.userId] = "123"
+        let isPinValid = try await subject.validatePin(pin: "123")
 
-        clientService.mockAuth.validatePinResult = .failure(BitwardenTestError.example)
+        XCTAssertTrue(isPinValid)
+        XCTAssertEqual(clientService.mockUserCryptoManagement.mockPinSettings.validatePinReceivedPin, "123")
+        XCTAssertFalse(clientService.mockAuth.validatePinProtectedUserKeyEnvelopeCalled)
+    }
 
-        await assertAsyncThrows(error: BitwardenTestError.example) {
+    /// `validatePin(_:)` throws if the there is no active account.
+    func test_validatePin_noActiveAccount() async throws {
+        await assertAsyncThrows(error: StateServiceError.noActiveAccount) {
             _ = try await subject.validatePin(pin: "123")
         }
     }
 
-    /// `validatePin(_:)` returns `false` if initializing org crypto throws.
-    func test_validatePin_initializeOrgCryptoThrows() async throws {
+    /// `validatePin(_:)` returns `false` if the there is no pin protected user key envelope.
+    func test_validatePin_noPinProtectedUserKeyEnvelope() async throws {
         let account = Account.fixture()
         stateService.activeAccount = account
-
-        stateService.accountEncryptionKeys = [
-            "1": AccountEncryptionKeys(
-                accountKeys: .fixtureFilled(),
-                encryptedPrivateKey: "PRIVATE_KEY",
-                encryptedUserKey: "USER_KEY",
-            ),
-        ]
-
-        stateService.encryptedPinByUserId[account.profile.userId] = "123"
-        stateService.pinProtectedUserKeyValue[account.profile.userId] = "123"
-
-        organizationService.initializeOrganizationCryptoError = BitwardenTestError.example
 
         let isPinValid = try await subject.validatePin(pin: "123")
 

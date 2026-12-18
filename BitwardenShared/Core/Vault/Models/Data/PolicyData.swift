@@ -8,6 +8,17 @@ import Foundation
 class PolicyData: NSManagedObject, ManagedUserObject, CodableModelData {
     typealias Model = PolicyResponseModel
 
+    // MARK: Static Properties
+
+    /// The name of the entity in the data model.
+    ///
+    /// This intentionally differs from the class name. Policies were originally persisted in a
+    /// `PolicyData` entity, with accepted-state policies (`policiesNew`) in a separate
+    /// `PolicyNewData` entity. The legacy entity was removed and `PolicyNewData` was retained to
+    /// avoid migrating the persisted policies.
+    ///
+    static let entityName = "PolicyNewData"
+
     // MARK: Properties
 
     /// The policy's identifier.

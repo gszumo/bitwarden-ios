@@ -16,6 +16,7 @@ class AppCoordinator: Coordinator, HasRootNavigator { // swiftlint:disable:this 
         & DebugMenuModule
         & ExtensionSetupModule
         & FileSelectionModule
+        & GeneratorModule
         & GlobalModalModule
         & LoginRequestModule
         & NavigatorBuilderModule
@@ -37,6 +38,9 @@ class AppCoordinator: Coordinator, HasRootNavigator { // swiftlint:disable:this 
 
     /// The coordinator currently being displayed.
     private var childCoordinator: AnyObject?
+
+    /// Retains the generate-password extension delegate for the lifetime of the generator flow.
+    private var generatePasswordExtensionDelegate: AnyObject?
 
     /// Whether the debug menu is currently being shown.
     private(set) var isShowingDebugMenu = false
@@ -123,6 +127,10 @@ class AppCoordinator: Coordinator, HasRootNavigator { // swiftlint:disable:this 
             showDebugMenu()
         case let .extensionSetup(extensionSetupRoute):
             showExtensionSetup(route: extensionSetupRoute)
+        case .generatePasswordCredential:
+            if #available(iOS 26.2, iOSApplicationExtension 26.2, *) {
+                showGeneratePasswordCredential()
+            }
         case let .loginRequest(loginRequest):
             showLoginRequest(loginRequest)
         case let .migrateToMyItems(organizationId):
@@ -162,14 +170,26 @@ class AppCoordinator: Coordinator, HasRootNavigator { // swiftlint:disable:this 
         // To fix this we show a transparent navigation controller which makes the
         // biometric prompt work again.
         if route == .completeWithNeverUnlockKey,
-           let autofillAppExtensionDelegate = appExtensionDelegate as? AutofillAppExtensionDelegate,
-           case .autofillFido2Credential = autofillAppExtensionDelegate.extensionMode {
+           let credentialProviderExtensionDelegate = appExtensionDelegate as? CredentialProviderExtensionDelegate,
+           case .autofillFido2Credential = credentialProviderExtensionDelegate.extensionMode {
             showTransparentController()
             didCompleteAuth(rehydratableTarget: nil)
             return
         }
 
         showAuth(route)
+    }
+
+    /// Navigates to the app extension's route to show once the user has authenticated, falling back
+    /// to the autofill list.
+    ///
+    private func navigateToAppExtensionAuthCompletionRoute() {
+        // Navigate to vault first to set up the childCoordinator.
+        if let appExtensionDelegate, let route = appExtensionDelegate.authCompletionRoute {
+            navigate(to: route)
+        } else {
+            navigate(to: .vault(.autofillList))
+        }
     }
 
     /// Shows the auth route.
@@ -211,6 +231,30 @@ class AppCoordinator: Coordinator, HasRootNavigator { // swiftlint:disable:this 
             childCoordinator = coordinator
             rootNavigator?.show(child: stackNavigator)
         }
+    }
+
+    /// Shows the generate password credential screen in the autofill extension.
+    ///
+    @available(iOS 26.2, iOSApplicationExtension 26.2, *)
+    private func showGeneratePasswordCredential() {
+        guard let extensionDelegate = appExtensionDelegate as? CredentialProviderExtensionDelegate else {
+            return
+        }
+
+        let delegate = GeneratePasswordExtensionDelegate(extensionDelegate: extensionDelegate)
+        generatePasswordExtensionDelegate = delegate
+        let stackNavigator = module.makeNavigationController()
+        let coordinator = module.makeGeneratorCoordinator(
+            delegate: delegate,
+            stackNavigator: stackNavigator,
+        ).asAnyCoordinator()
+        coordinator.start()
+        coordinator.navigate(to: .generator(
+            staticType: .password,
+            passwordRules: extensionDelegate.extensionMode.generatePasswordRules,
+            savePasswordHistory: false,
+        ))
+        rootNavigator?.show(child: stackNavigator)
     }
 
     /// Shows the send item route (not in a tab). This is used within the app extensions.
@@ -404,11 +448,18 @@ extension AppCoordinator: AuthCoordinatorDelegate {
 
         switch appContext {
         case .appExtension:
-            // Navigate to vault first to set up the childCoordinator.
-            if let appExtensionDelegate, let route = appExtensionDelegate.authCompletionRoute {
-                navigate(to: route)
+            if let credentialProviderExtensionDelegate = appExtensionDelegate as? CredentialProviderExtensionDelegate,
+               credentialProviderExtensionDelegate.isSavingPasswordCredential {
+                // Only show the add item screen once it's known that the save request can't be
+                // completed with an identical existing login, so the user can't save a duplicate.
+                Task {
+                    guard await !credentialProviderExtensionDelegate.completeSavePasswordRequestIfLoginExists() else {
+                        return
+                    }
+                    navigateToAppExtensionAuthCompletionRoute()
+                }
             } else {
-                navigate(to: .vault(.autofillList))
+                navigateToAppExtensionAuthCompletionRoute()
             }
         case .mainApp:
             showTab(route: .vault(.list))

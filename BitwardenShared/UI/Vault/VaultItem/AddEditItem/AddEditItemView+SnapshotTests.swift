@@ -27,7 +27,7 @@ class AddEditItemViewTests: BitwardenTestCase { // swiftlint:disable:this type_b
                 hasPremium: true,
             ),
         )
-        processor.state.ownershipOptions = [.personal(email: "user@bitwarden.com")]
+        processor.state.ownershipOptions = [.personal(displayName: "user@bitwarden.com")]
         let store = Store(processor: processor)
         subject = AddEditItemView(store: store)
     }
@@ -211,6 +211,58 @@ class AddEditItemViewTests: BitwardenTestCase { // swiftlint:disable:this type_b
         assertSnapshot(of: subject.navStackWrapped, as: .tallPortrait)
     }
 
+    /// Snapshots editing a login with a valid desktop app pairing.
+    @MainActor
+    func disabletest_snapshot_edit_desktopAppPairing_valid() {
+        processor.state = desktopAppCipherItemState(desktopAppURI: DesktopAutotypePairingURI.fixtureURI)
+        assertSnapshot(of: subject.navStackWrapped, as: .tallPortrait)
+    }
+
+    /// Snapshots editing a login with a valid desktop app pairing in dark mode.
+    @MainActor
+    func disabletest_snapshot_edit_desktopAppPairing_valid_dark() {
+        processor.state = desktopAppCipherItemState(desktopAppURI: DesktopAutotypePairingURI.fixtureURI)
+        assertSnapshot(of: subject.navStackWrapped, as: .portraitDark(heightMultiple: 2))
+    }
+
+    /// Snapshots editing a login with a valid desktop app pairing with large text.
+    @MainActor
+    func disabletest_snapshot_edit_desktopAppPairing_valid_largeText() {
+        processor.state = desktopAppCipherItemState(desktopAppURI: DesktopAutotypePairingURI.fixtureURI)
+        assertSnapshot(of: subject.navStackWrapped, as: .tallPortraitAX5())
+    }
+
+    /// Snapshots editing a login with a desktop app URI that isn't a valid pairing.
+    @MainActor
+    func disabletest_snapshot_edit_desktopAppPairing_invalid() {
+        processor.state = desktopAppCipherItemState(desktopAppURI: "desktopapp://autotype?version=2.0.0&data=abc")
+        assertSnapshot(of: subject.navStackWrapped, as: .tallPortrait)
+    }
+
+    /// Snapshots editing a login with a desktop app URI that isn't a valid pairing in dark mode.
+    @MainActor
+    func disabletest_snapshot_edit_desktopAppPairing_invalid_dark() {
+        processor.state = desktopAppCipherItemState(desktopAppURI: "desktopapp://autotype?version=2.0.0&data=abc")
+        assertSnapshot(of: subject.navStackWrapped, as: .portraitDark(heightMultiple: 2))
+    }
+
+    /// Snapshots editing a login with a desktop app URI that isn't a valid pairing with large text.
+    @MainActor
+    func disabletest_snapshot_edit_desktopAppPairing_invalid_largeText() {
+        processor.state = desktopAppCipherItemState(desktopAppURI: "desktopapp://autotype?version=2.0.0&data=abc")
+        assertSnapshot(of: subject.navStackWrapped, as: .tallPortraitAX5())
+    }
+
+    /// Snapshots a desktop app pairing on the edit screen when the user can only view the item.
+    @MainActor
+    func disabletest_snapshot_edit_desktopAppPairing_readOnly() {
+        processor.state = desktopAppCipherItemState(
+            desktopAppURI: DesktopAutotypePairingURI.fixtureURI,
+            canEdit: false,
+        )
+        assertSnapshot(of: subject.navStackWrapped, as: .tallPortrait)
+    }
+
     @MainActor
     func disabletest_snapshot_edit_full_fieldsNotVisible() {
         processor.state = CipherItemState(
@@ -234,7 +286,7 @@ class AddEditItemViewTests: BitwardenTestCase { // swiftlint:disable:this type_b
         processor.state.notes = "Notes"
         processor.state.folderId = "1"
         processor.state.folders = [.custom(.fixture(id: "1", name: "Folder"))]
-        processor.state.ownershipOptions = [.personal(email: "user@bitwarden.com")]
+        processor.state.ownershipOptions = [.personal(displayName: "user@bitwarden.com")]
 
         assertSnapshot(of: subject.navStackWrapped, as: .tallPortrait)
     }
@@ -262,7 +314,7 @@ class AddEditItemViewTests: BitwardenTestCase { // swiftlint:disable:this type_b
         processor.state.notes = "Notes"
         processor.state.folderId = "1"
         processor.state.folders = [.custom(.fixture(id: "1", name: "Folder"))]
-        processor.state.ownershipOptions = [.personal(email: "user@bitwarden.com")]
+        processor.state.ownershipOptions = [.personal(displayName: "user@bitwarden.com")]
 
         assertSnapshots(
             of: subject.navStackWrapped,
@@ -322,7 +374,7 @@ class AddEditItemViewTests: BitwardenTestCase { // swiftlint:disable:this type_b
         processor.state.notes = "Notes"
         processor.state.folderId = "1"
         processor.state.folders = [.custom(.fixture(id: "1", name: "Folder"))]
-        processor.state.ownershipOptions = [.personal(email: "user@bitwarden.com")]
+        processor.state.ownershipOptions = [.personal(displayName: "user@bitwarden.com")]
 
         assertSnapshot(of: subject.navStackWrapped, as: .tallPortrait)
     }
@@ -350,7 +402,7 @@ class AddEditItemViewTests: BitwardenTestCase { // swiftlint:disable:this type_b
         processor.state.notes = "Notes"
         processor.state.folderId = "1"
         processor.state.folders = [.custom(.fixture(id: "1", name: "Folder"))]
-        processor.state.ownershipOptions = [.personal(email: "user@bitwarden.com")]
+        processor.state.ownershipOptions = [.personal(displayName: "user@bitwarden.com")]
 
         assertSnapshot(of: subject.navStackWrapped, as: .tallPortraitAX5())
     }
@@ -378,7 +430,7 @@ class AddEditItemViewTests: BitwardenTestCase { // swiftlint:disable:this type_b
         processor.state.notes = "Notes"
         processor.state.folderId = "1"
         processor.state.folders = [.custom(.fixture(id: "1", name: "Folder"))]
-        processor.state.ownershipOptions = [.personal(email: "user@bitwarden.com")]
+        processor.state.ownershipOptions = [.personal(displayName: "user@bitwarden.com")]
 
         assertSnapshot(of: subject.navStackWrapped, as: .tallPortrait)
     }
@@ -406,7 +458,7 @@ class AddEditItemViewTests: BitwardenTestCase { // swiftlint:disable:this type_b
         processor.state.notes = "Notes"
         processor.state.folderId = "1"
         processor.state.folders = [.custom(.fixture(id: "1", name: "Folder"))]
-        processor.state.ownershipOptions = [.personal(email: "user@bitwarden.com")]
+        processor.state.ownershipOptions = [.personal(displayName: "user@bitwarden.com")]
 
         assertSnapshot(of: subject.navStackWrapped, as: .tallPortraitAX5())
     }
@@ -465,6 +517,35 @@ class AddEditItemViewTests: BitwardenTestCase { // swiftlint:disable:this type_b
     }
 
     // MARK: Private
+
+    /// Creates a `CipherItemState` for editing a login with a website URI and a desktop app URI,
+    /// with the windows-desktop-autotype-ga feature flag enabled.
+    ///
+    /// - Parameters:
+    ///   - desktopAppURI: The desktop app URI.
+    ///   - canEdit: Whether the user can edit the item.
+    /// - Returns: The `CipherItemState` for the login.
+    ///
+    private func desktopAppCipherItemState(desktopAppURI: String, canEdit: Bool = true) -> CipherItemState {
+        var state = CipherItemState(
+            existing: CipherView.loginFixture(edit: canEdit),
+            hasPremium: true,
+        )!
+        state.loginState = .fixture(
+            isAutotypeGAFeatureFlagEnabled: true,
+            password: "password1!",
+            uris: [
+                UriState(uri: URL.example.absoluteString),
+                UriState(uri: desktopAppURI),
+            ],
+            username: "username",
+        )
+        state.loginState.editView = canEdit
+        state.name = "Name"
+        state.ownershipOptions = [.personal(displayName: "user@bitwarden.com")]
+        state.type = .login
+        return state
+    }
 
     /// Creates a `CipherItemState` for an SSH key item.
     /// - Parameters:

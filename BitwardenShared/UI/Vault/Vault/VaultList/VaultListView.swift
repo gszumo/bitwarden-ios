@@ -8,7 +8,7 @@ import SwiftUI
 // MARK: - SearchableVaultListView
 
 /// The main view of the vault.
-private struct SearchableVaultListView: View { // swiftlint:disable:this type_body_length
+private struct SearchableVaultListView: View {
     // MARK: Properties
 
     /// A flag indicating if the search bar is focused.
@@ -43,6 +43,7 @@ private struct SearchableVaultListView: View { // swiftlint:disable:this type_bo
             search
                 .hidden(!isSearching)
         }
+        .animation(.easeInOut, value: store.state.organizationUserNotificationBannerData)
         .background(SharedAsset.Colors.backgroundPrimary.swiftUIColor.ignoresSafeArea())
         .toast(
             store.binding(
@@ -75,64 +76,11 @@ private struct SearchableVaultListView: View { // swiftlint:disable:this type_bo
 
     // MARK: Private Properties
 
-    /// The action card for archive onboarding.
-    @ViewBuilder private var archiveOnboardingActionCard: some View {
-        if store.state.shouldShowArchiveOnboardingActionCard {
-            ActionCard(
-                title: Localizations.introducingArchive,
-                message: Localizations.keepYtemsYouDontNeedRightNowSafeButOutOfSight,
-                actionButtonState: ActionCard.ButtonState(title: Localizations.goToArchive) {
-                    store.send(.goToArchive)
-                },
-                dismissButtonState: ActionCard.ButtonState(title: Localizations.dismiss) {
-                    await store.perform(.dismissArchiveOnboardingActionCard)
-                },
-            ) {
-                SharedAsset.Icons.archive24.swiftUIImage.foregroundStyle(SharedAsset.Colors.iconSecondary.swiftUIColor)
-            }
-        }
-    }
-
-    /// The action card for premium upgrade.
-    @ViewBuilder private var premiumUpgradeActionCard: some View {
-        if store.state.shouldShowPremiumUpgradeActionCard {
-            ActionCard(
-                title: Localizations.unlockAdvancedSecurityFeatures,
-                message: Localizations.aPremiumPlanGivesYouMoreToolsDescriptionLong,
-                actionButtonState: ActionCard.ButtonState(title: Localizations.upgradeToPremium) {
-                    store.send(.upgradeToPremium)
-                },
-                dismissButtonState: ActionCard.ButtonState(title: Localizations.dismiss) {
-                    await store.perform(.dismissPremiumUpgradeActionCard)
-                },
-            )
-        }
-    }
-
-    /// The action card for the upgraded to premium confirmation.
-    @ViewBuilder private var upgradedToPremiumActionCard: some View {
-        if store.state.shouldShowUpgradedToPremiumActionCard {
-            ActionCard(
-                title: Localizations.upgradedToPremium,
-                message: Localizations.youNowHaveAccessToAllAdvancedSecurityFeatures,
-                actionButtonState: ActionCard.ButtonState(title: Localizations.learnMore) {
-                    store.send(.learnMoreAboutPremium)
-                },
-                dismissButtonState: ActionCard.ButtonState(title: Localizations.dismiss) {
-                    await store.perform(.dismissUpgradedToPremiumActionCard)
-                },
-            ) {
-                SharedAsset.Icons.star24.swiftUIImage
-                    .foregroundStyle(SharedAsset.Colors.iconSecondary.swiftUIColor)
-            }
-        }
-    }
-
     /// A view that displays the empty vault interface.
     @ViewBuilder private var emptyVault: some View {
         VStack(spacing: 24) {
             Group {
-                importLoginsActionCard
+                actionCard
 
                 vaultFilterRow
             }
@@ -152,7 +100,7 @@ private struct SearchableVaultListView: View { // swiftlint:disable:this type_bo
                         Image(decorative: SharedAsset.Icons.plus16)
                             .resizable()
                             .frame(width: 16, height: 16)
-                        Text(Localizations.newLogin)
+                        Text(Localizations.addLogin)
                     }
                 }
                 .buttonStyle(.primary(shouldFillWidth: false))
@@ -166,22 +114,6 @@ private struct SearchableVaultListView: View { // swiftlint:disable:this type_bo
         .scrollView(centerContentVertically: true)
     }
 
-    /// The action card for importing login items.
-    @ViewBuilder private var importLoginsActionCard: some View {
-        if store.state.shouldShowImportLoginsActionCard {
-            ActionCard(
-                title: Localizations.importSavedLogins,
-                message: Localizations.importSavedLoginsDescriptionLong,
-                actionButtonState: ActionCard.ButtonState(title: Localizations.getStarted) {
-                    store.send(.showImportLogins)
-                },
-                dismissButtonState: ActionCard.ButtonState(title: Localizations.dismiss) {
-                    await store.perform(.dismissImportLoginsActionCard)
-                },
-            )
-        }
-    }
-
     /// A view that displays the search interface, including search results, an empty search
     /// interface, and a message indicating that no results were found.
     @ViewBuilder private var search: some View {
@@ -191,15 +123,11 @@ private struct SearchableVaultListView: View { // swiftlint:disable:this type_bo
                     searchVaultFilterRow
 
                     ForEach(store.state.searchResults) { item in
-                        Button {
-                            store.send(.itemPressed(item: item))
-                        } label: {
-                            vaultItemRow(
-                                for: item,
-                                isLastInSection: store.state.searchResults.last == item,
-                            )
-                            .background(SharedAsset.Colors.backgroundSecondary.swiftUIColor)
-                        }
+                        vaultItemRow(
+                            for: item,
+                            isLastInSection: store.state.searchResults.last == item,
+                        )
+                        .background(SharedAsset.Colors.backgroundSecondary.swiftUIColor)
                     }
                 }
             }
@@ -303,21 +231,28 @@ private struct SearchableVaultListView: View { // swiftlint:disable:this type_bo
     @ViewBuilder
     private func vaultContents(with sections: [VaultListSection]) -> some View {
         VStack(spacing: 20) {
-            premiumUpgradeActionCard
-
-            upgradedToPremiumActionCard
-
-            archiveOnboardingActionCard
+            actionCard
 
             vaultFilterRow
 
+            if let daysLeft = store.state.premiumTrialDaysLeft {
+                PremiumTrialRowView(
+                    subtitle: Localizations.xDaysLeft(daysLeft),
+                    title: Localizations.premiumTrial,
+                ) {
+                    store.send(.premiumTrialRowTapped)
+                }
+            }
+
             ForEach(sections) { section in
-                VaultListSectionView(section: section) { item in
-                    Button {
-                        store.send(.itemPressed(item: item))
-                    } label: {
-                        vaultItemRow(for: item, isLastInSection: section.items.last == item)
-                    }
+                VaultListSectionView(
+                    section: section,
+                    isExpanded: store.binding(
+                        get: { !$0.collapsedSectionIds.contains(section.id) },
+                        send: { .sectionExpandToggled(sectionId: section.id, isExpanded: $0) },
+                    ),
+                ) { item in
+                    vaultItemRow(for: item, isLastInSection: section.items.last == item)
                 }
             }
         }
@@ -338,7 +273,10 @@ private struct SearchableVaultListView: View { // swiftlint:disable:this type_bo
                 state: { state in
                     VaultListItemRowState(
                         iconBaseURL: state.iconBaseURL,
+                        hasPremium: state.hasPremium,
                         isFromExtension: false,
+                        isPremiumTrialActive: state.isPremiumTrialActive,
+                        isVfo1FoundationFeatureFlagEnabled: state.isVfo1FoundationFeatureFlagEnabled,
                         item: item,
                         hasDivider: !isLastInSection,
                         showWebIcons: state.showWebIcons,
@@ -352,12 +290,121 @@ private struct SearchableVaultListView: View { // swiftlint:disable:this type_bo
                 },
                 mapEffect: { effect in
                     switch effect {
+                    case let .accessibilityMoreOptionsActionPressed(kind):
+                        .accessibilityMoreOptionsActionPressed(item, kind)
                     case .morePressed:
                         .morePressed(item)
+                    case .pressed:
+                        .itemPressed(item)
                     }
                 },
             ),
             timeProvider: timeProvider,
+        )
+    }
+}
+
+// MARK: - Action Cards
+
+extension SearchableVaultListView {
+    /// The active action card, rendered based on priority. Only one card is shown at a time.
+    @ViewBuilder private var actionCard: some View {
+        switch store.state.activeActionCard {
+        case .autofill:
+            ActionCard(
+                title: Localizations.setUpAutofill,
+                message: Localizations.autofillWithBitwardenDescriptionLong,
+                actionButtonState: ActionCard.ButtonState(title: Localizations.turnOnAutoFill) {
+                    await store.perform(.turnOnAutofill)
+                },
+                dismissButtonState: ActionCard.ButtonState(title: Localizations.dismiss) {
+                    await store.perform(.dismissAutofillActionCard)
+                },
+                secondaryButtonState: ActionCard.ButtonState(title: Localizations.dontRemindMeAgain) {
+                    await store.perform(.optOutOfAutofillActionCard)
+                },
+            )
+        case .importItems:
+            importItemsActionCard(message: Localizations.importSavedLoginsDescriptionLong)
+        case .importItemsPremiumTrial:
+            importItemsActionCard(
+                message: Localizations.addLoginsIDsCardsAndOtherItemsToGetStartedDescriptionLong,
+            )
+        case .introducingArchive:
+            ActionCard(
+                title: Localizations.introducingArchive,
+                message: Localizations.keepYtemsYouDontNeedRightNowSafeButOutOfSight,
+                actionButtonState: ActionCard.ButtonState(title: Localizations.goToArchive) {
+                    store.send(.goToArchive)
+                },
+                dismissButtonState: ActionCard.ButtonState(title: Localizations.dismiss) {
+                    await store.perform(.dismissArchiveOnboardingActionCard)
+                },
+            ) {
+                SharedAsset.Icons.archive24.swiftUIImage
+                    .foregroundStyle(SharedAsset.Colors.iconSecondary.swiftUIColor)
+            }
+        case let .organizationBanner(data):
+            ActionCard(
+                title: data.headerText,
+                message: data.description,
+                actionButtonState: data.buttonText.map { text in
+                    ActionCard.ButtonState(title: text) {
+                        await store.perform(.dismissOrganizationBanner(fromActionButton: true))
+                    }
+                },
+                dismissButtonState: data.buttonText == nil
+                    ? ActionCard.ButtonState(title: Localizations.dismiss) {
+                        await store.perform(.dismissOrganizationBanner(fromActionButton: false))
+                    }
+                    : nil,
+            ) {
+                SharedAsset.Icons.informationCircle24.swiftUIImage
+                    .foregroundStyle(SharedAsset.Colors.iconSecondary.swiftUIColor)
+            }
+        case .subscriptionNeedsAttention:
+            ActionCard(
+                title: Localizations.subscriptionNeedsAttention,
+                message: Localizations.checkYourPlanForDetails,
+                actionButtonState: ActionCard.ButtonState(title: Localizations.viewPlan) {
+                    store.send(.viewPlan)
+                },
+            )
+        case .upgradedToPremium:
+            UpgradedToPremiumActionCardView(
+                onDismiss: { await store.perform(.dismissUpgradedToPremiumActionCard) },
+                onLearnMore: { store.send(.learnMoreAboutPremium) },
+            )
+        case .upgradeNeeded:
+            ActionCard(
+                title: Localizations.unlockAdvancedSecurityFeatures,
+                message: Localizations.aPremiumPlanGivesYouMoreToolsDescriptionLong,
+                actionButtonState: ActionCard.ButtonState(title: Localizations.learnMore) {
+                    await store.perform(.upgradeToPremium)
+                },
+                dismissButtonState: ActionCard.ButtonState(title: Localizations.dismiss) {
+                    await store.perform(.dismissPremiumUpgradeActionCard)
+                },
+            )
+        case nil:
+            EmptyView()
+        }
+    }
+
+    /// The import saved logins action card.
+    ///
+    /// - Parameter message: The message to show on the card.
+    ///
+    private func importItemsActionCard(message: String) -> some View {
+        ActionCard(
+            title: Localizations.importSavedLogins,
+            message: message,
+            actionButtonState: ActionCard.ButtonState(title: Localizations.getStarted) {
+                store.send(.showImportLogins)
+            },
+            dismissButtonState: ActionCard.ButtonState(title: Localizations.dismiss) {
+                await store.perform(.dismissImportLoginsActionCard)
+            },
         )
     }
 }
@@ -378,6 +425,10 @@ struct VaultListView: View {
     /// The window scene for requesting a review.
     var windowScene: UIWindowScene?
 
+    /// Task running the vault list stream, managed manually so it is cancelled and restarted when
+    /// the vault filter type changes.
+    @SwiftUI.State private var vaultListTask: Task<Void, Never>?
+
     var body: some View {
         ZStack {
             SearchableVaultListView(
@@ -396,8 +447,11 @@ struct VaultListView: View {
             .searchDebouncedTask(id: store.state.searchText) {
                 await store.perform(.search(store.state.searchText))
             }
-            .task(id: store.state.searchVaultFilterType) {
+            .task {
                 await store.perform(.search(store.state.searchText))
+            }
+            .onChange(of: store.state.searchVaultFilterType) { _ in
+                Task { await store.perform(.search(store.state.searchText)) }
             }
             .refreshable { [weak store] in
                 await store?.perform(.refreshVault)
@@ -436,6 +490,12 @@ struct VaultListView: View {
             await store.perform(.streamAccountSetupProgress)
         }
         .task {
+            await store.perform(.streamAutofillActionCard)
+        }
+        .backport.onAppearsActive {
+            Task { await store.perform(.windowBecameActive) }
+        }
+        .task {
             await store.perform(.streamFlightRecorderLog)
         }
         .task {
@@ -444,8 +504,14 @@ struct VaultListView: View {
         .task {
             await store.perform(.streamShowWebIcons)
         }
-        .task(id: store.state.vaultFilterType) {
-            await store.perform(.streamVaultList)
+        .task {
+            await store.perform(.streamSyncComplete)
+        }
+        .onAppear { restartVaultListStream() }
+        .onChange(of: store.state.vaultFilterType) { _ in restartVaultListStream() }
+        .onDisappear {
+            vaultListTask?.cancel()
+            vaultListTask = nil
         }
         .onAppear {
             Task {
@@ -478,374 +544,454 @@ struct VaultListView: View {
             ),
         )
     }
+
+    // MARK: Private Methods
+
+    /// Cancels the current vault list stream task and starts a new one for the active vault filter.
+    private func restartVaultListStream() {
+        vaultListTask?.cancel()
+        vaultListTask = Task { await store.perform(.streamVaultList) }
+    }
 }
 
 // MARK: Previews
 
 #if DEBUG
-// swiftlint:disable:next type_body_length
-struct VaultListView_Previews: PreviewProvider {
-    static let account1 = ProfileSwitcherItem.fixture(
-        color: .purple,
-        email: "Anne.Account@bitwarden.com",
-        isUnlocked: true,
-        userId: "1",
-        userInitials: "AA",
-        webVault: "vault.bitwarden.com",
-    )
 
-    static let account2 = ProfileSwitcherItem.fixture(
-        color: .green,
-        email: "bonus.bridge@bitwarden.com",
-        isUnlocked: true,
-        userId: "2",
-        userInitials: "BB",
-        webVault: "vault.bitwarden.com",
-    )
+#Preview("Loading") {
+    NavigationView {
+        VaultListView(
+            store: Store(processor: StateProcessor(state: VaultListState())),
+            timeProvider: PreviewTimeProvider(),
+        )
+    }
+}
 
-    static let singleAccountState = ProfileSwitcherState(
-        accounts: [account1],
-        activeAccountId: account1.userId,
-        allowLockAndLogout: true,
-        isVisible: true,
-    )
-
-    static let dualAccountState = ProfileSwitcherState(
-        accounts: [account1, account2],
-        activeAccountId: account1.userId,
-        allowLockAndLogout: true,
-        isVisible: true,
-    )
-
-    static var previews: some View {
-        NavigationView {
-            VaultListView(
-                store: Store(
-                    processor: StateProcessor(
-                        state: VaultListState(),
-                    ),
-                ),
-                timeProvider: PreviewTimeProvider(),
-            )
-        }
-        .previewDisplayName("Loading")
-
-        NavigationView {
-            VaultListView(
-                store: Store(
-                    processor: StateProcessor(
-                        state: VaultListState(
-                            loadingState: .data([]),
+#Preview("Error") {
+    NavigationView {
+        VaultListView(
+            store: Store(
+                processor: StateProcessor(
+                    state: VaultListState(
+                        loadingState: .error(
+                            errorMessage: Localizations.weCouldntSyncYourVaultWithTheServerDescriptionLong,
                         ),
                     ),
                 ),
-                timeProvider: PreviewTimeProvider(),
-            )
-        }
-        .previewDisplayName("Empty")
+            ),
+            timeProvider: PreviewTimeProvider(),
+        )
+    }
+}
 
-        NavigationView {
-            VaultListView(
-                store: Store(
-                    processor: StateProcessor(
-                        state: VaultListState(
-                            loadingState: .error(
-                                errorMessage: Localizations.weAreUnableToProcessYourRequestPleaseTryAgainOrContactUs,
+#Preview("Empty") {
+    NavigationView {
+        VaultListView(
+            store: Store(
+                processor: StateProcessor(
+                    state: VaultListState(loadingState: .data([])),
+                ),
+            ),
+            timeProvider: PreviewTimeProvider(),
+        )
+    }
+}
+
+#Preview("Empty - Import Logins") {
+    NavigationView {
+        VaultListView(
+            store: Store(
+                processor: StateProcessor(
+                    state: VaultListState(
+                        importLoginsSetupProgress: .incomplete,
+                        loadingState: .data([]),
+                    ),
+                ),
+            ),
+            timeProvider: PreviewTimeProvider(),
+        )
+    }
+}
+
+#Preview("Empty - Subscription Attention") {
+    NavigationView {
+        VaultListView(
+            store: Store(
+                processor: StateProcessor(
+                    state: VaultListState(
+                        loadingState: .data([]),
+                        shouldShowSubscriptionAttentionCard: true,
+                    ),
+                ),
+            ),
+            timeProvider: PreviewTimeProvider(),
+        )
+    }
+}
+
+#Preview("My Vault") {
+    NavigationView {
+        VaultListView(
+            store: Store(
+                processor: StateProcessor(
+                    state: VaultListState(
+                        loadingState: .data([
+                            VaultListSection(
+                                id: "1",
+                                items: [
+                                    .init(cipherListView: .fixture(
+                                        id: UUID().uuidString,
+                                        login: .fixture(username: "email@example.com"),
+                                        name: "Example",
+                                        subtitle: "email@example.com",
+                                    ))!,
+                                    .init(cipherListView: .fixture(
+                                        id: UUID().uuidString,
+                                        name: "Example 2",
+                                        type: .secureNote,
+                                    ))!,
+                                ],
+                                name: "Favorites",
                             ),
-                        ),
-                    ),
-                ),
-                timeProvider: PreviewTimeProvider(),
-            )
-        }
-        .previewDisplayName("Error")
-
-        NavigationView {
-            VaultListView(
-                store: Store(
-                    processor: StateProcessor(
-                        state: VaultListState(
-                            importLoginsSetupProgress: .incomplete,
-                            loadingState: .data([]),
-                        ),
-                    ),
-                ),
-                timeProvider: PreviewTimeProvider(),
-            )
-        }
-        .previewDisplayName("Empty - Import Logins")
-
-        NavigationView {
-            VaultListView(
-                store: Store(
-                    processor: StateProcessor(
-                        state: VaultListState(
-                            loadingState: .data([
-                                VaultListSection(
-                                    id: "1",
-                                    items: [
-                                        .init(cipherListView: .fixture(
-                                            id: UUID().uuidString,
-                                            login: .fixture(username: "email@example.com"),
-                                            name: "Example",
-                                            subtitle: "email@example.com",
-                                        ))!,
-                                        .init(cipherListView: .fixture(
-                                            id: UUID().uuidString,
-                                            name: "Example 2",
-                                            type: .secureNote,
-                                        ))!,
-                                    ],
-                                    name: "Favorites",
-                                ),
-                                VaultListSection(
-                                    id: "2",
-                                    items: [
-                                        VaultListItem(
-                                            id: "21",
-                                            itemType: .group(.login, 123),
-                                        ),
-                                        VaultListItem(
-                                            id: "22",
-                                            itemType: .group(.card, 25),
-                                        ),
-                                        VaultListItem(
-                                            id: "23",
-                                            itemType: .group(.identity, 1),
-                                        ),
-                                        VaultListItem(
-                                            id: "24",
-                                            itemType: .group(.secureNote, 0),
-                                        ),
-                                        VaultListItem(
-                                            id: "25",
-                                            itemType: .group(.sshKey, 4),
-                                        ),
-                                    ],
-                                    name: "Types",
-                                ),
-                            ]),
-                        ),
-                    ),
-                ),
-                timeProvider: PreviewTimeProvider(),
-            )
-        }
-        .previewDisplayName("My Vault")
-
-        NavigationView {
-            VaultListView(
-                store: Store(
-                    processor: StateProcessor(
-                        state: VaultListState(
-                            loadingState: .data([
-                                VaultListSection(
-                                    id: "Collections",
-                                    items: [
-                                        VaultListItem(
-                                            id: "31",
-                                            itemType: .group(
-                                                .collection(id: "", name: "Design", organizationId: "1"),
-                                                0,
-                                            ),
-                                        ),
-                                        VaultListItem(
-                                            id: "32",
-                                            itemType: .group(
-                                                .collection(id: "", name: "Engineering", organizationId: "1"),
-                                                2,
-                                            ),
-                                        ),
-                                    ],
-                                    name: "Collections",
-                                ),
-                                VaultListSection(
-                                    id: "CollectionItems",
-                                    items: [
-                                        .init(cipherListView: .fixture(
-                                            id: UUID().uuidString,
-                                            organizationId: "1",
-                                            login: .fixture(username: "email@example.com"),
-                                            name: "Example",
-                                            subtitle: "email@example.com",
-                                        ))!,
-                                        .init(cipherListView: .fixture(
-                                            id: UUID().uuidString,
-                                            organizationId: "1",
-                                            login: .fixture(username: "email@example.com"),
-                                            name: "Example",
-                                            subtitle: "email@example.com",
-                                        ))!,
-                                        .init(cipherListView: .fixture(
-                                            id: UUID().uuidString,
-                                            organizationId: "1",
-                                            login: .fixture(username: "email@example.com"),
-                                            name: "Example",
-                                            subtitle: "email@example.com",
-                                        ))!,
-                                        .init(cipherListView: .fixture(
-                                            id: UUID().uuidString,
-                                            organizationId: "1",
-                                            login: .fixture(username: "email@example.com"),
-                                            name: "Example",
-                                            subtitle: "email@example.com",
-                                        ))!,
-                                        .init(cipherListView: .fixture(
-                                            id: UUID().uuidString,
-                                            organizationId: "1",
-                                            login: .fixture(username: "email@example.com"),
-                                            name: "Example",
-                                            subtitle: "email@example.com",
-                                        ))!,
-                                        .init(cipherListView: .fixture(
-                                            id: UUID().uuidString,
-                                            organizationId: "1",
-                                            login: .fixture(username: "email@example.com"),
-                                            name: "Example",
-                                            subtitle: "email@example.com",
-                                        ))!,
-                                        .init(cipherListView: .fixture(
-                                            id: UUID().uuidString,
-                                            organizationId: "1",
-                                            login: .fixture(username: "email@example.com"),
-                                            name: "Example",
-                                            subtitle: "email@example.com",
-                                        ))!,
-                                    ],
-                                    name: "Items",
-                                ),
-                            ]),
-                            organizations: [
-                                Organization(
-                                    enabled: true,
-                                    id: "",
-                                    key: nil,
-                                    keyConnectorEnabled: false,
-                                    keyConnectorUrl: nil,
-                                    name: "Org",
-                                    permissions: Permissions(),
-                                    status: .confirmed,
-                                    type: .user,
-                                    useEvents: false,
-                                    usePolicies: true,
-                                    userIsManagedByOrganization: false,
-                                    usersGetPremium: false,
-                                ),
-                            ],
-                        ),
-                    ),
-                ),
-                timeProvider: PreviewTimeProvider(),
-            )
-        }
-        .previewDisplayName("My Vault - Collections")
-
-        NavigationView {
-            VaultListView(
-                store: Store(
-                    processor: StateProcessor(
-                        state: VaultListState(
-                            profileSwitcherState: ProfileSwitcherState(
-                                accounts: [],
-                                activeAccountId: nil,
-                                allowLockAndLogout: true,
-                                isVisible: false,
+                            VaultListSection(
+                                id: "2",
+                                items: [
+                                    VaultListItem(id: "21", itemType: .group(.login, 123)),
+                                    VaultListItem(id: "22", itemType: .group(.card, 25)),
+                                    VaultListItem(id: "23", itemType: .group(.identity, 1)),
+                                    VaultListItem(id: "24", itemType: .group(.secureNote, 0)),
+                                    VaultListItem(id: "25", itemType: .group(.sshKey, 4)),
+                                ],
+                                name: "Types",
                             ),
-                            searchResults: [
-                                .init(cipherListView: .fixture(
-                                    id: UUID().uuidString,
-                                    login: .fixture(username: "email@example.com"),
-                                    name: "Example",
-                                    subtitle: "email@example.com",
-                                ))!,
-                            ],
-                            searchText: "Exam",
-                        ),
+                        ]),
                     ),
                 ),
-                timeProvider: PreviewTimeProvider(),
-            )
-        }
-        .previewDisplayName("1 Search Result")
+            ),
+            timeProvider: PreviewTimeProvider(),
+        )
+    }
+}
 
-        NavigationView {
-            VaultListView(
-                store: Store(
-                    processor: StateProcessor(
-                        state: VaultListState(
-                            searchResults: [
-                                .init(cipherListView: .fixture(
-                                    id: UUID().uuidString,
-                                    login: .fixture(username: "email@example.com"),
-                                    name: "Example",
-                                    subtitle: "email@example.com",
-                                ))!,
-                                .init(cipherListView: .fixture(
-                                    id: UUID().uuidString,
-                                    login: .fixture(username: "email2@example.com"),
-                                    name: "Example 2",
-                                    subtitle: "email2@example.com",
-                                ))!,
-                                .init(cipherListView: .fixture(
-                                    id: UUID().uuidString,
-                                    login: .fixture(username: "email3@example.com"),
-                                    name: "Example 3",
-                                    subtitle: "email3@example.com",
-                                ))!,
-                            ],
-                            searchText: "Exam",
-                        ),
+#Preview("My Vault - Upgraded to Premium") {
+    NavigationView {
+        VaultListView(
+            store: Store(
+                processor: StateProcessor(
+                    state: VaultListState(
+                        loadingState: .data([
+                            VaultListSection(
+                                id: "1",
+                                items: [
+                                    VaultListItem(id: "11", itemType: .group(.login, 42)),
+                                    VaultListItem(id: "12", itemType: .group(.card, 5)),
+                                ],
+                                name: "Types",
+                            ),
+                        ]),
+                        shouldShowUpgradedToPremiumActionCard: true,
                     ),
                 ),
-                timeProvider: PreviewTimeProvider(),
-            )
-        }
-        .previewDisplayName("3 Search Results")
+            ),
+            timeProvider: PreviewTimeProvider(),
+        )
+    }
+}
 
-        NavigationView {
-            VaultListView(
-                store: Store(
-                    processor: StateProcessor(
-                        state: VaultListState(
-                            searchResults: [],
-                            searchText: "Exam",
-                        ),
+#Preview("My Vault - Upgrade to Premium") {
+    NavigationView {
+        VaultListView(
+            store: Store(
+                processor: StateProcessor(
+                    state: VaultListState(
+                        loadingState: .data([
+                            VaultListSection(
+                                id: "1",
+                                items: [
+                                    VaultListItem(id: "11", itemType: .group(.login, 42)),
+                                    VaultListItem(id: "12", itemType: .group(.card, 5)),
+                                ],
+                                name: "Types",
+                            ),
+                        ]),
+                        shouldShowPremiumUpgradeActionCard: true,
                     ),
                 ),
-                timeProvider: PreviewTimeProvider(),
-            )
-        }
-        .previewDisplayName("No Search Results")
+            ),
+            timeProvider: PreviewTimeProvider(),
+        )
+    }
+}
 
-        NavigationView {
-            VaultListView(
-                store: Store(
-                    processor: StateProcessor(
-                        state: VaultListState(
-                            loadingState: .data([]),
-                            profileSwitcherState: .singleAccount,
-                        ),
+#Preview("My Vault - Introducing Archive") {
+    NavigationView {
+        VaultListView(
+            store: Store(
+                processor: StateProcessor(
+                    state: VaultListState(
+                        loadingState: .data([
+                            VaultListSection(
+                                id: "1",
+                                items: [
+                                    VaultListItem(id: "11", itemType: .group(.login, 42)),
+                                    VaultListItem(id: "12", itemType: .group(.card, 5)),
+                                ],
+                                name: "Types",
+                            ),
+                        ]),
+                        shouldShowArchiveOnboardingActionCard: true,
                     ),
                 ),
-                timeProvider: PreviewTimeProvider(),
-            )
-        }
-        .previewDisplayName("Profile Switcher Visible: Single Account")
+            ),
+            timeProvider: PreviewTimeProvider(),
+        )
+    }
+}
 
-        NavigationView {
-            VaultListView(
-                store: Store(
-                    processor: StateProcessor(
-                        state: VaultListState(
-                            loadingState: .data([]),
-                            profileSwitcherState: .dualAccounts,
-                        ),
+#Preview("My Vault - Subscription Attention") {
+    NavigationView {
+        VaultListView(
+            store: Store(
+                processor: StateProcessor(
+                    state: VaultListState(
+                        loadingState: .data([
+                            VaultListSection(
+                                id: "1",
+                                items: [
+                                    VaultListItem(id: "11", itemType: .group(.login, 42)),
+                                    VaultListItem(id: "12", itemType: .group(.card, 5)),
+                                ],
+                                name: "Types",
+                            ),
+                        ]),
+                        shouldShowArchiveOnboardingActionCard: true,
+                        shouldShowSubscriptionAttentionCard: true,
                     ),
                 ),
-                timeProvider: PreviewTimeProvider(),
-            )
-        }
-        .previewDisplayName("Profile Switcher Visible: Multi Account")
+            ),
+            timeProvider: PreviewTimeProvider(),
+        )
+    }
+}
+
+#Preview("My Vault - Collections") {
+    NavigationView {
+        VaultListView(
+            store: Store(
+                processor: StateProcessor(
+                    state: VaultListState(
+                        loadingState: .data([
+                            VaultListSection(
+                                id: "Collections",
+                                items: [
+                                    VaultListItem(
+                                        id: "31",
+                                        itemType: .group(
+                                            .collection(id: "", name: "Design", organizationId: "1"),
+                                            0,
+                                        ),
+                                    ),
+                                    VaultListItem(
+                                        id: "32",
+                                        itemType: .group(
+                                            .collection(id: "", name: "Engineering", organizationId: "1"),
+                                            2,
+                                        ),
+                                    ),
+                                ],
+                                name: "Collections",
+                            ),
+                            VaultListSection(
+                                id: "CollectionItems",
+                                items: [
+                                    .init(cipherListView: .fixture(
+                                        id: UUID().uuidString,
+                                        organizationId: "1",
+                                        login: .fixture(username: "email@example.com"),
+                                        name: "Example",
+                                        subtitle: "email@example.com",
+                                    ))!,
+                                    .init(cipherListView: .fixture(
+                                        id: UUID().uuidString,
+                                        organizationId: "1",
+                                        login: .fixture(username: "email@example.com"),
+                                        name: "Example",
+                                        subtitle: "email@example.com",
+                                    ))!,
+                                    .init(cipherListView: .fixture(
+                                        id: UUID().uuidString,
+                                        organizationId: "1",
+                                        login: .fixture(username: "email@example.com"),
+                                        name: "Example",
+                                        subtitle: "email@example.com",
+                                    ))!,
+                                    .init(cipherListView: .fixture(
+                                        id: UUID().uuidString,
+                                        organizationId: "1",
+                                        login: .fixture(username: "email@example.com"),
+                                        name: "Example",
+                                        subtitle: "email@example.com",
+                                    ))!,
+                                    .init(cipherListView: .fixture(
+                                        id: UUID().uuidString,
+                                        organizationId: "1",
+                                        login: .fixture(username: "email@example.com"),
+                                        name: "Example",
+                                        subtitle: "email@example.com",
+                                    ))!,
+                                    .init(cipherListView: .fixture(
+                                        id: UUID().uuidString,
+                                        organizationId: "1",
+                                        login: .fixture(username: "email@example.com"),
+                                        name: "Example",
+                                        subtitle: "email@example.com",
+                                    ))!,
+                                    .init(cipherListView: .fixture(
+                                        id: UUID().uuidString,
+                                        organizationId: "1",
+                                        login: .fixture(username: "email@example.com"),
+                                        name: "Example",
+                                        subtitle: "email@example.com",
+                                    ))!,
+                                ],
+                                name: "Items",
+                            ),
+                        ]),
+                        organizations: [
+                            Organization(
+                                enabled: true,
+                                id: "",
+                                isProviderUser: false,
+                                key: nil,
+                                keyConnectorEnabled: false,
+                                keyConnectorUrl: nil,
+                                name: "Org",
+                                permissions: Permissions(),
+                                status: .confirmed,
+                                type: .user,
+                                useEvents: false,
+                                usePolicies: true,
+                                userIsManagedByOrganization: false,
+                                usersGetPremium: false,
+                            ),
+                        ],
+                    ),
+                ),
+            ),
+            timeProvider: PreviewTimeProvider(),
+        )
+    }
+}
+
+#Preview("1 Search Result") {
+    NavigationView {
+        VaultListView(
+            store: Store(
+                processor: StateProcessor(
+                    state: VaultListState(
+                        profileSwitcherState: ProfileSwitcherState(
+                            accounts: [],
+                            activeAccountId: nil,
+                            allowLockAndLogout: true,
+                            isVisible: false,
+                        ),
+                        searchResults: [
+                            .init(cipherListView: .fixture(
+                                id: UUID().uuidString,
+                                login: .fixture(username: "email@example.com"),
+                                name: "Example",
+                                subtitle: "email@example.com",
+                            ))!,
+                        ],
+                        searchText: "Exam",
+                    ),
+                ),
+            ),
+            timeProvider: PreviewTimeProvider(),
+        )
+    }
+}
+
+#Preview("3 Search Results") {
+    NavigationView {
+        VaultListView(
+            store: Store(
+                processor: StateProcessor(
+                    state: VaultListState(
+                        searchResults: [
+                            .init(cipherListView: .fixture(
+                                id: UUID().uuidString,
+                                login: .fixture(username: "email@example.com"),
+                                name: "Example",
+                                subtitle: "email@example.com",
+                            ))!,
+                            .init(cipherListView: .fixture(
+                                id: UUID().uuidString,
+                                login: .fixture(username: "email2@example.com"),
+                                name: "Example 2",
+                                subtitle: "email2@example.com",
+                            ))!,
+                            .init(cipherListView: .fixture(
+                                id: UUID().uuidString,
+                                login: .fixture(username: "email3@example.com"),
+                                name: "Example 3",
+                                subtitle: "email3@example.com",
+                            ))!,
+                        ],
+                        searchText: "Exam",
+                    ),
+                ),
+            ),
+            timeProvider: PreviewTimeProvider(),
+        )
+    }
+}
+
+#Preview("No Search Results") {
+    NavigationView {
+        VaultListView(
+            store: Store(
+                processor: StateProcessor(
+                    state: VaultListState(
+                        searchResults: [],
+                        searchText: "Exam",
+                    ),
+                ),
+            ),
+            timeProvider: PreviewTimeProvider(),
+        )
+    }
+}
+
+#Preview("Profile Switcher Visible: Single Account") {
+    NavigationView {
+        VaultListView(
+            store: Store(
+                processor: StateProcessor(
+                    state: VaultListState(
+                        loadingState: .data([]),
+                        profileSwitcherState: .singleAccount,
+                    ),
+                ),
+            ),
+            timeProvider: PreviewTimeProvider(),
+        )
+    }
+}
+
+#Preview("Profile Switcher Visible: Multi Account") {
+    NavigationView {
+        VaultListView(
+            store: Store(
+                processor: StateProcessor(
+                    state: VaultListState(
+                        loadingState: .data([]),
+                        profileSwitcherState: .dualAccounts,
+                    ),
+                ),
+            ),
+            timeProvider: PreviewTimeProvider(),
+        )
     }
 }
 #endif

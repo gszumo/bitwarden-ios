@@ -81,6 +81,36 @@ public extension View {
             .accessibilityIdentifier("CloseButton")
     }
 
+    /// Returns a toolbar button configured to confirm a primary action, using a checkmark on iOS 26
+    /// and a text label on earlier versions.
+    ///
+    /// - Parameters:
+    ///   - accessibilityIdentifier: The accessibility identifier for the button.
+    ///   - label: The label associated with the button, used as an accessibility label and, on
+    ///     iOS versions before 26, as the visible text.
+    ///   - action: The action to perform when the button is tapped.
+    /// - Returns: A `Button` configured to confirm a primary action.
+    ///
+    func confirmToolbarButton(
+        accessibilityIdentifier: String,
+        label: String,
+        action: @escaping () async -> Void,
+    ) -> some View {
+        if #available(iOS 26, *) {
+            // This mimics `Button(role: .confirm)` rather than using it. The system draws confirm
+            // buttons in the toolbar itself and ignores the button style and label color, which
+            // leaves a white checkmark on the light blue tint used in dark mode.
+            return AsyncButton(action: action) {
+                Image(systemName: "checkmark")
+            }
+            .buttonStyle(.primaryActionToolbar)
+            .accessibilityIdentifier(accessibilityIdentifier)
+            .accessibilityLabel(label)
+        }
+        return primaryActionToolbarButton(label, action: action)
+            .accessibilityIdentifier(accessibilityIdentifier)
+    }
+
     /// Returns a toolbar button configured for editing an item.
     ///
     /// - Parameter action: The action to perform when the button is tapped.
@@ -103,7 +133,7 @@ public extension View {
             Text(label)
                 .styleGuide(.body, weight: .semibold)
         }
-        .buttonStyle(.toolbar)
+        .buttonStyle(.primaryActionToolbar)
         // Ideally we would set both `minHeight` and `minWidth` to 44. Setting `minWidth` causes
         // padding to be applied equally on both sides of the image. This results in extra padding
         // along the margin though.
@@ -122,7 +152,7 @@ public extension View {
             Text(label)
                 .styleGuide(.body, weight: .semibold)
         }
-        .buttonStyle(.toolbar)
+        .buttonStyle(.primaryActionToolbar)
         // Ideally we would set both `minHeight` and `minWidth` to 44. Setting `minWidth` causes
         // padding to be applied equally on both sides of the image. This results in extra padding
         // along the margin though.
@@ -135,17 +165,7 @@ public extension View {
     /// - Returns: A `Button` configured for saving an item.
     ///
     func saveToolbarButton(action: @escaping () async -> Void) -> some View {
-        if #available(iOS 26, *) {
-            return Button(role: .confirm) {
-                Task {
-                    await action()
-                }
-            }
-            .accessibilityIdentifier("SaveButton")
-            .accessibilityLabel(Localizations.save)
-        }
-        return toolbarButton(Localizations.save, action: action)
-            .accessibilityIdentifier("SaveButton")
+        confirmToolbarButton(accessibilityIdentifier: "SaveButton", label: Localizations.save, action: action)
     }
 
     /// Returns a `Button` that displays an image for use in a toolbar.

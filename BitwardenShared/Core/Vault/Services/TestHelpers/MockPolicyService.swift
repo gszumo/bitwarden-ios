@@ -4,6 +4,7 @@ import BitwardenSdk
 
 class MockPolicyService: PolicyService {
     var applyPasswordGenerationOptionsCalled = false
+    var applyPasswordGenerationOptionsError: Error?
     var applyPasswordGenerationOptionsResult = false
     var applyPasswordGenerationOptionsTransform = { (_: inout PasswordGenerationOptions) in }
 
@@ -19,17 +20,21 @@ class MockPolicyService: PolicyService {
         ),
     )
 
-    var isSendHideEmailDisabledByPolicy = false
+    var getSendPolicyOptionsResult = SendPolicyOptions()
 
     var fetchTimeoutPolicyValuesResult: Result<SessionTimeoutPolicy?, Error> = .success(nil)
 
-    var getEarliestOrganizationApplyingPolicyResult: [PolicyType: String?] = [:] // swiftlint:disable:this identifier_name line_length
+    var getEarliestOrganizationApplyingPolicyResult: [BitwardenShared.PolicyType: String?] = [:] // swiftlint:disable:this identifier_name line_length
 
-    var organizationsApplyingPolicyToUserResult: [PolicyType: [String]] = [:]
+    // swiftlint:disable:next identifier_name
+    var getOrganizationUserNotificationBannerDataResult: OrganizationUserNotificationBannerData?
 
-    var policyAppliesToUserResult = [PolicyType: Bool]()
-    var policyAppliesToUserPoliciesType = [PolicyType]()
-    var policyAppliesToUserPolicies = [Policy]()
+    var organizationsApplyingPolicyToUserResult: [BitwardenShared.PolicyType: [String]] = [:]
+
+    var policyAppliesToUserResult = [BitwardenShared.PolicyType: Bool]()
+    var policyAppliesToUserPoliciesType = [BitwardenShared.PolicyType]()
+    var policyAppliesToUserPolicies = [BitwardenShared.Policy]()
+    var policyAppliesToUserUserIds = [String]()
     var getRestrictedItemCipherTypesResult: [BitwardenShared.CipherType] = []
 
     var replacePoliciesPolicies = [PolicyResponseModel]()
@@ -38,12 +43,19 @@ class MockPolicyService: PolicyService {
 
     func applyPasswordGenerationPolicy(options: inout PasswordGenerationOptions) async throws -> Bool {
         applyPasswordGenerationOptionsCalled = true
+        if let applyPasswordGenerationOptionsError {
+            throw applyPasswordGenerationOptionsError
+        }
         applyPasswordGenerationOptionsTransform(&options)
         return applyPasswordGenerationOptionsResult
     }
 
     func getOrganizationIdsForRestricItemTypesPolicy() async -> [String] {
         policyAppliesToUserPolicies.map(\.organizationId)
+    }
+
+    func getOrganizationUserNotificationBannerData() async -> OrganizationUserNotificationBannerData? {
+        getOrganizationUserNotificationBannerDataResult
     }
 
     func getRestrictedItemCipherTypes() async -> [BitwardenShared.CipherType] {
@@ -54,15 +66,15 @@ class MockPolicyService: PolicyService {
         try getMasterPasswordPolicyOptionsResult.get()
     }
 
-    func isSendHideEmailDisabledByPolicy() async -> Bool {
-        isSendHideEmailDisabledByPolicy
+    func getSendPolicyOptions() async -> SendPolicyOptions {
+        getSendPolicyOptionsResult
     }
 
     func fetchTimeoutPolicyValues() async throws -> SessionTimeoutPolicy? {
         try fetchTimeoutPolicyValuesResult.get()
     }
 
-    func getEarliestOrganizationApplyingPolicy(_ policyType: PolicyType) async -> String? {
+    func getEarliestOrganizationApplyingPolicy(_ policyType: BitwardenShared.PolicyType) async -> String? {
         getEarliestOrganizationApplyingPolicyResult[policyType] ?? nil
     }
 
@@ -70,8 +82,14 @@ class MockPolicyService: PolicyService {
         organizationsApplyingPolicyToUserResult[policyType] ?? []
     }
 
-    func policyAppliesToUser(_ policyType: PolicyType) async -> Bool {
+    func policyAppliesToUser(_ policyType: BitwardenShared.PolicyType) async -> Bool {
         policyAppliesToUserPoliciesType.append(policyType)
+        return policyAppliesToUserResult[policyType] ?? false
+    }
+
+    func policyAppliesToUser(_ policyType: BitwardenShared.PolicyType, userId: String) async -> Bool {
+        policyAppliesToUserPoliciesType.append(policyType)
+        policyAppliesToUserUserIds.append(userId)
         return policyAppliesToUserResult[policyType] ?? false
     }
 

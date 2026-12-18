@@ -11,6 +11,7 @@ final class DebugMenuProcessor: StateProcessor<DebugMenuState, DebugMenuAction, 
     // MARK: Types
 
     typealias Services = HasConfigService
+        & HasDebugStateService
         & HasEnvironmentService
         & HasErrorAlertServices.ErrorAlertServices
         & HasErrorReporter
@@ -59,6 +60,8 @@ final class DebugMenuProcessor: StateProcessor<DebugMenuState, DebugMenuAction, 
 
     override func receive(_ action: DebugMenuAction) {
         switch action {
+        case .addFillAssistRuleTapped:
+            coordinator.navigate(to: .addFillAssistRule)
         case .copyUserID:
             copyUserID()
         case .dismissTapped:
@@ -78,7 +81,7 @@ final class DebugMenuProcessor: StateProcessor<DebugMenuState, DebugMenuAction, 
                 ),
             )
         case .generateSdkErrorReport:
-            services.errorReporter.log(error: BitwardenSdk.BitwardenError.Api(ApiError.ResponseContent(
+            services.errorReporter.log(error: BitwardenSdk.BitwardenError.Api(ApiError.Response(
                 message: "Generated SDK error report from debug view.",
             )))
         case let .toastShown(toast):
@@ -88,10 +91,24 @@ final class DebugMenuProcessor: StateProcessor<DebugMenuState, DebugMenuAction, 
 
     override func perform(_ effect: DebugMenuEffect) async {
         switch effect {
+        case .clearAutofillActionCardDismissal:
+            await services.debugStateService.clearAutofillActionCardDismissal()
+            state.toast = Toast(title: "Autofill banner dismissal reset")
+        case .clearAutofillActionCardOptOut:
+            await services.debugStateService.clearAutofillActionCardOptOut()
+            state.toast = Toast(title: "Autofill reminder reset")
+        case .clearFillAssistCache:
+            await clearFillAssistCache()
+        case .clearMasterPasswordUnlock:
+            await clearMasterPasswordUnlock()
         case .clearSsoCookies:
             await clearSsoCookies()
+        case .markAccountSetupOnboardingPending:
+            await markAccountSetupOnboardingPending()
         case .refreshFeatureFlags:
             await refreshFlags()
+        case .resetPremiumTrialNotices:
+            await resetPremiumTrialNotices()
         case let .toggleFeatureFlag(flag, newValue):
             await services.configService.toggleDebugFeatureFlag(
                 name: flag,
@@ -105,6 +122,31 @@ final class DebugMenuProcessor: StateProcessor<DebugMenuState, DebugMenuAction, 
     }
 
     // MARK: Private Functions
+
+    /// Clears the active account's cached Fill Assist rules and integrity fingerprint, the same
+    /// cleanup that runs automatically on logout, to support re-testing sync/caching behavior
+    /// without a full logout/login cycle.
+    private func clearFillAssistCache() async {
+        do {
+            try await services.debugStateService.clearFillAssistCache()
+            state.toast = Toast(title: "Fill Assist cache cleared")
+        } catch {
+            services.errorReporter.log(error: error)
+            state.toast = Toast(title: Localizations.somethingWentWrong)
+        }
+    }
+
+    /// Clears the active account's cached `userDecryptionOptions.masterPasswordUnlock`
+    /// so PM-31723's unlock fallback can be re-tested without the multi-step server-downgrade repro.
+    private func clearMasterPasswordUnlock() async {
+        do {
+            try await services.debugStateService.clearMasterPasswordUnlockForActiveAccount()
+            state.toast = Toast(title: Localizations.masterPasswordUnlockCleared)
+        } catch {
+            services.errorReporter.log(error: error)
+            state.toast = Toast(title: Localizations.somethingWentWrong)
+        }
+    }
 
     /// Clears the SSO cookie value stored in the keychain for the current environment's hostname.
     private func clearSsoCookies() async {
@@ -122,6 +164,18 @@ final class DebugMenuProcessor: StateProcessor<DebugMenuState, DebugMenuAction, 
             state.toast = Toast(title: Localizations.ssoCookiesCleared)
         } catch {
             services.errorReporter.log(error: error)
+        }
+    }
+
+    /// Marks account setup onboarding as pending for the active account, so onboarding can be
+    /// re-tested by locking and unlocking (or logging in again) without a fresh install.
+    private func markAccountSetupOnboardingPending() async {
+        do {
+            try await services.debugStateService.markAccountSetupOnboardingPendingForActiveAccount()
+            state.toast = Toast(title: "Account setup onboarding will show again")
+        } catch {
+            services.errorReporter.log(error: error)
+            state.toast = Toast(title: Localizations.somethingWentWrong)
         }
     }
 
@@ -145,5 +199,16 @@ final class DebugMenuProcessor: StateProcessor<DebugMenuState, DebugMenuAction, 
         // TODO: PM-21029 - Inject & replace UIPasteboard with PasteboardService
         UIPasteboard.general.string = id
         state.toast = Toast(title: Localizations.userIDCopiedToTheClipboard)
+    }
+
+    /// Resets the reverse Premium trial notices the active account has seen on this device.
+    private func resetPremiumTrialNotices() async {
+        do {
+            try await services.debugStateService.resetPremiumTrialNoticesForActiveAccount()
+            state.toast = Toast(title: "Premium trial notices will show again")
+        } catch {
+            services.errorReporter.log(error: error)
+            state.toast = Toast(title: Localizations.somethingWentWrong)
+        }
     }
 }

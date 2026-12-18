@@ -26,22 +26,35 @@ struct Policy: Equatable {
 }
 
 extension Policy {
-    init(responseModel: PolicyResponseModel) {
+    /// Initialize a `Policy` from a `PolicyResponseModel`.
+    ///
+    /// - Parameter responseModel: The response model for the policy.
+    /// - Throws: `UnknownEnumValueError` if the policy's type isn't recognized by this version of
+    ///   the app.
+    ///
+    init(responseModel: PolicyResponseModel) throws {
+        let type = try responseModel.$type.requireKnown(itemId: responseModel.id)
         self.init(
             data: responseModel.data,
             enabled: responseModel.enabled,
             id: responseModel.id,
             organizationId: responseModel.organizationId,
             revisionDate: responseModel.revisionDate,
-            type: responseModel.type,
+            type: type,
         )
     }
 
-    init?(policyData: PolicyData) throws {
+    /// Initialize a `Policy` from a persisted `PolicyData` object.
+    ///
+    /// - Parameter policyData: The persisted policy data.
+    /// - Throws: `DataMappingError.invalidData` if the persisted model can't be decoded, or
+    ///   `UnknownEnumValueError` if the policy's type isn't recognized by this version of the app.
+    ///
+    init(policyData: PolicyData) throws {
         guard let model = policyData.model else {
             throw DataMappingError.invalidData
         }
-        self.init(responseModel: model)
+        try self.init(responseModel: model)
     }
 }
 
@@ -50,5 +63,13 @@ extension Policy {
     ///
     subscript(_ optionType: PolicyOptionType) -> AnyCodable? {
         data?[optionType.rawValue]
+    }
+}
+
+extension [Policy] {
+    /// The policy with the earliest revision date, or `nil` if the list is empty.
+    ///
+    var policyWithEarliestRevisionDate: Policy? {
+        self.min { ($0.revisionDate ?? .distantFuture) < ($1.revisionDate ?? .distantFuture) }
     }
 }

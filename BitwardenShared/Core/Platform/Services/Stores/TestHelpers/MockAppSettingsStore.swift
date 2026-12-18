@@ -1,4 +1,5 @@
 import BitwardenKit
+import BitwardenSdk
 import Combine
 import Foundation
 
@@ -8,7 +9,7 @@ import Foundation
 
 class MockAppSettingsStore: AppSettingsStore { // swiftlint:disable:this type_body_length
     var accessTokenExpirationDateByUserId = [String: Date]()
-    var accountKeys = [String: PrivateKeysResponseModel]()
+    var accountCryptographicStates = [String: WrappedAccountCryptographicState]()
     var accountSetupAutofill = [String: AccountSetupProgress]()
     var accountSetupImportLogins = [String: AccountSetupProgress]()
     var accountSetupVaultUnlock = [String: AccountSetupProgress]()
@@ -20,6 +21,8 @@ class MockAppSettingsStore: AppSettingsStore { // swiftlint:disable:this type_bo
     var appRehydrationState = [String: AppRehydrationState]()
     var appTheme: String?
     var archiveOnboardingShown = false
+    var autofillActionCardDismissedDateValue: Date?
+    var autofillActionCardOptedOutValue = false
     var cachedActiveUserId: String?
     var disableWebIcons = false
     var flightRecorderData: FlightRecorderData?
@@ -39,15 +42,18 @@ class MockAppSettingsStore: AppSettingsStore { // swiftlint:disable:this type_bo
 
     var biometricAuthenticationEnabled = [String: Bool?]()
     var clearClipboardValues = [String: ClearClipboardValue]()
+    var collapsedVaultListSectionIdsByUserId = [String: [String]]()
     var connectToWatchByUserId = [String: Bool]()
-    var defaultUriMatchTypeByUserId = [String: UriMatchType]()
+    var defaultUriMatchTypeByUserId = [String: BitwardenShared.UriMatchType]()
     var disableAutoTotpCopyByUserId = [String: Bool]()
     var encryptedPinByUserId = [String: String]()
-    var encryptedPrivateKeys = [String: String]()
-    var encryptedUserKeys = [String: String]()
     var eventsByUserId = [String: [EventData]]()
     var featureFlags = [String: Bool]()
+    var fillAssistCachedDataByUserId = [String: FillAssistCachedData]()
+    var fillAssistEnabledByUserId = [String: Bool]()
+    var fillAssistLastFetchTimestampByUserId = [String: Date]()
     var hasPerformedSyncAfterLogin = [String: Bool]()
+    var hasPersonalSubscriptionByUserId = [String: Bool]()
     var lastActiveTime = [String: Date]()
     var lastRequestToTurnOnCredentialProviderDate: Date? // swiftlint:disable:this identifier_name
     var lastSyncMonotonicTimeByUserId = [String: TimeInterval?]()
@@ -55,10 +61,21 @@ class MockAppSettingsStore: AppSettingsStore { // swiftlint:disable:this type_bo
     var manuallyLockedAccounts = [String: Bool]()
     var masterPasswordHashes = [String: String]()
     var notificationsLastRegistrationDates = [String: Date]()
+    // swiftlint:disable:next identifier_name
+    var organizationUserNotificationBannerDismissals = [String: OrganizationUserNotificationBannerDismissal]()
     var passwordGenerationOptions = [String: PasswordGenerationOptions]()
+    var pendingAccountSetupOnboarding = [String: Bool]()
     var pinProtectedUserKey = [String: String]()
     var pinProtectedUserKeyEnvelope = [String: String]()
+    var planBadgeDismissedByUserId = [String: Bool]()
+    var premiumTrialEndAcknowledgedByUserId = [String: Bool]()
+    var premiumTrialLastDayAlertShownByUserId = [String: Bool]()
+    var premiumTrialWelcomeShownByUserId = [String: Bool]()
     var premiumUpgradeBannerDismissedByUserId = [String: Bool]()
+    var premiumUpgradePendingByUserId = [String: Bool]()
+    var previousPersonalPremiumByUserId = [String: Bool]()
+    var subscriptionAttentionCardVisibleByUserId = [String: Bool]()
+    var upgradedToPremiumCardVisibleByUserId = [String: Bool]()
     var accountCreationEnvironmentURLs = [String: EnvironmentURLData]()
     var serverConfig = [String: ServerConfig]()
     var shouldTrustDevice = [String: Bool?]()
@@ -66,7 +83,10 @@ class MockAppSettingsStore: AppSettingsStore { // swiftlint:disable:this type_bo
     var syncToAuthenticatorByUserId = [String: Bool]()
     var timeoutAction = [String: Int]()
     var twoFactorTokens = [String: String]()
+    var userKeyIdByUserId = [String: String]()
     var usesKeyConnector = [String: Bool]()
+    var v2EncryptedMigrationsGracePeriodStarts = [String: V2EncryptedMigrationsGracePeriodStart]()
+    var v2UpgradeTokenByUserId = [String: V2UpgradeToken]()
     var vaultTimeout = [String: Int]()
     var state: State? {
         didSet {
@@ -83,8 +103,8 @@ class MockAppSettingsStore: AppSettingsStore { // swiftlint:disable:this type_bo
         accessTokenExpirationDateByUserId[userId]
     }
 
-    func accountKeys(userId: String) -> PrivateKeysResponseModel? {
-        accountKeys[userId]
+    func accountCryptographicState(userId: String) -> WrappedAccountCryptographicState? {
+        accountCryptographicStates[userId]
     }
 
     func accountSetupAutofill(userId: String) -> AccountSetupProgress? {
@@ -111,8 +131,20 @@ class MockAppSettingsStore: AppSettingsStore { // swiftlint:disable:this type_bo
         appRehydrationState[userId]
     }
 
+    func autofillActionCardDismissedDate() -> Date? {
+        autofillActionCardDismissedDateValue
+    }
+
+    func autofillActionCardOptedOut() -> Bool {
+        autofillActionCardOptedOutValue
+    }
+
     func clearClipboardValue(userId: String) -> ClearClipboardValue {
         clearClipboardValues[userId] ?? .never
+    }
+
+    func collapsedVaultListSectionIds(userId: String) -> [String] {
+        collapsedVaultListSectionIdsByUserId[userId] ?? []
     }
 
     func connectToWatch(userId: String) -> Bool {
@@ -123,7 +155,7 @@ class MockAppSettingsStore: AppSettingsStore { // swiftlint:disable:this type_bo
         featureFlags[name]
     }
 
-    func defaultUriMatchType(userId: String) -> UriMatchType? {
+    func defaultUriMatchType(userId: String) -> BitwardenShared.UriMatchType? {
         defaultUriMatchTypeByUserId[userId]
     }
 
@@ -135,20 +167,28 @@ class MockAppSettingsStore: AppSettingsStore { // swiftlint:disable:this type_bo
         encryptedPinByUserId[userId]
     }
 
-    func encryptedPrivateKey(userId: String) -> String? {
-        encryptedPrivateKeys[userId]
-    }
-
-    func encryptedUserKey(userId: String) -> String? {
-        encryptedUserKeys[userId]
-    }
-
     func events(userId: String) -> [EventData] {
         eventsByUserId[userId] ?? []
     }
 
+    func fillAssistCachedData(userId: String) -> FillAssistCachedData? {
+        fillAssistCachedDataByUserId[userId]
+    }
+
+    func fillAssistEnabled(userId: String) -> Bool {
+        fillAssistEnabledByUserId[userId] ?? false
+    }
+
+    func fillAssistLastFetchTimestamp(userId: String) -> Date? {
+        fillAssistLastFetchTimestampByUserId[userId]
+    }
+
     func hasPerformedSyncAfterLogin(userId: String) -> Bool {
         hasPerformedSyncAfterLogin[userId] ?? false
+    }
+
+    func hasPersonalSubscription(userId: String) -> Bool? {
+        hasPersonalSubscriptionByUserId[userId]
     }
 
     func lastActiveTime(userId: String) -> Date? {
@@ -179,6 +219,12 @@ class MockAppSettingsStore: AppSettingsStore { // swiftlint:disable:this type_bo
         notificationsLastRegistrationDates[userId]
     }
 
+    func organizationUserNotificationBannerDismissal(
+        userId: String,
+    ) -> OrganizationUserNotificationBannerDismissal? {
+        organizationUserNotificationBannerDismissals[userId]
+    }
+
     func overrideDebugFeatureFlag(name: String, value: Bool?) {
         overrideDebugFeatureFlagCalled = true
         featureFlags[name] = value
@@ -186,6 +232,10 @@ class MockAppSettingsStore: AppSettingsStore { // swiftlint:disable:this type_bo
 
     func passwordGenerationOptions(userId: String) -> PasswordGenerationOptions? {
         passwordGenerationOptions[userId]
+    }
+
+    func pendingAccountSetupOnboarding(userId: String) -> Bool? {
+        pendingAccountSetupOnboarding[userId]
     }
 
     func pinProtectedUserKey(userId: String) -> String? {
@@ -196,8 +246,40 @@ class MockAppSettingsStore: AppSettingsStore { // swiftlint:disable:this type_bo
         pinProtectedUserKeyEnvelope[userId]
     }
 
+    func planBadgeDismissed(userId: String) -> Bool {
+        planBadgeDismissedByUserId[userId] ?? false
+    }
+
+    func premiumTrialEndAcknowledged(userId: String) -> Bool {
+        premiumTrialEndAcknowledgedByUserId[userId] ?? false
+    }
+
+    func premiumTrialLastDayAlertShown(userId: String) -> Bool {
+        premiumTrialLastDayAlertShownByUserId[userId] ?? false
+    }
+
+    func premiumTrialWelcomeShown(userId: String) -> Bool {
+        premiumTrialWelcomeShownByUserId[userId] ?? false
+    }
+
     func premiumUpgradeBannerDismissed(userId: String) -> Bool {
         premiumUpgradeBannerDismissedByUserId[userId] ?? false
+    }
+
+    func premiumUpgradePending(userId: String) -> Bool {
+        premiumUpgradePendingByUserId[userId] ?? false
+    }
+
+    func previousPersonalPremium(userId: String) -> Bool? {
+        previousPersonalPremiumByUserId[userId]
+    }
+
+    func subscriptionAttentionCardVisible(userId: String) -> Bool {
+        subscriptionAttentionCardVisibleByUserId[userId] ?? false
+    }
+
+    func upgradedToPremiumActionCardVisible(userId: String) -> Bool {
+        upgradedToPremiumCardVisibleByUserId[userId] ?? false
     }
 
     func accountCreationEnvironmentURLs(email: String) -> EnvironmentURLData? {
@@ -216,8 +298,12 @@ class MockAppSettingsStore: AppSettingsStore { // swiftlint:disable:this type_bo
         accessTokenExpirationDateByUserId[userId] = expirationDate
     }
 
-    func setAccountKeys(_ keys: BitwardenShared.PrivateKeysResponseModel?, userId: String) {
-        accountKeys[userId] = keys
+    func setAccountCryptographicState(_ state: WrappedAccountCryptographicState?, userId: String) {
+        guard let state else {
+            accountCryptographicStates.removeValue(forKey: userId)
+            return
+        }
+        accountCryptographicStates[userId] = state
     }
 
     func setAccountSetupAutofill(_ autofillSetup: AccountSetupProgress?, userId: String) {
@@ -248,15 +334,27 @@ class MockAppSettingsStore: AppSettingsStore { // swiftlint:disable:this type_bo
         appRehydrationState[userId] = state
     }
 
+    func setAutofillActionCardDismissedDate(_ date: Date?) {
+        autofillActionCardDismissedDateValue = date
+    }
+
+    func setAutofillActionCardOptedOut(_ optedOut: Bool) {
+        autofillActionCardOptedOutValue = optedOut
+    }
+
     func setClearClipboardValue(_ clearClipboardValue: ClearClipboardValue?, userId: String) {
         clearClipboardValues[userId] = clearClipboardValue
+    }
+
+    func setCollapsedVaultListSectionIds(_ ids: [String], userId: String) {
+        collapsedVaultListSectionIdsByUserId[userId] = ids
     }
 
     func setConnectToWatch(_ connectToWatch: Bool, userId: String) {
         connectToWatchByUserId[userId] = connectToWatch
     }
 
-    func setDefaultUriMatchType(_ uriMatchType: UriMatchType?, userId: String) {
+    func setDefaultUriMatchType(_ uriMatchType: BitwardenShared.UriMatchType?, userId: String) {
         defaultUriMatchTypeByUserId[userId] = uriMatchType
     }
 
@@ -268,24 +366,20 @@ class MockAppSettingsStore: AppSettingsStore { // swiftlint:disable:this type_bo
         encryptedPinByUserId[userId] = encryptedPin
     }
 
-    func setEncryptedPrivateKey(key: String?, userId: String) {
-        guard let key else {
-            encryptedPrivateKeys.removeValue(forKey: userId)
-            return
-        }
-        encryptedPrivateKeys[userId] = key
-    }
-
-    func setEncryptedUserKey(key: String?, userId: String) {
-        guard let key else {
-            encryptedUserKeys.removeValue(forKey: userId)
-            return
-        }
-        encryptedUserKeys[userId] = key
-    }
-
     func setEvents(_ events: [EventData], userId: String) {
         eventsByUserId[userId] = events
+    }
+
+    func setFillAssistCachedData(_ data: FillAssistCachedData?, userId: String) {
+        fillAssistCachedDataByUserId[userId] = data
+    }
+
+    func setFillAssistEnabled(_ fillAssistEnabled: Bool?, userId: String) {
+        fillAssistEnabledByUserId[userId] = fillAssistEnabled
+    }
+
+    func setFillAssistLastFetchTimestamp(_ timestamp: Date?, userId: String) {
+        fillAssistLastFetchTimestampByUserId[userId] = timestamp
     }
 
     func setHasPerformedSyncAfterLogin(_ hasBeenPerformed: Bool?, userId: String) {
@@ -294,6 +388,10 @@ class MockAppSettingsStore: AppSettingsStore { // swiftlint:disable:this type_bo
             return
         }
         hasPerformedSyncAfterLogin[userId] = hasBeenPerformed
+    }
+
+    func setHasPersonalSubscription(_ hasPersonalSubscription: Bool?, userId: String) {
+        hasPersonalSubscriptionByUserId[userId] = hasPersonalSubscription
     }
 
     func setLastActiveTime(_ date: Date?, userId: String) {
@@ -324,12 +422,31 @@ class MockAppSettingsStore: AppSettingsStore { // swiftlint:disable:this type_bo
         notificationsLastRegistrationDates[userId] = date
     }
 
+    func setOrganizationUserNotificationBannerDismissal(
+        _ dismissal: OrganizationUserNotificationBannerDismissal?,
+        userId: String,
+    ) {
+        guard let dismissal else {
+            organizationUserNotificationBannerDismissals.removeValue(forKey: userId)
+            return
+        }
+        organizationUserNotificationBannerDismissals[userId] = dismissal
+    }
+
     func setPasswordGenerationOptions(_ options: PasswordGenerationOptions?, userId: String) {
         guard let options else {
             passwordGenerationOptions.removeValue(forKey: userId)
             return
         }
         passwordGenerationOptions[userId] = options
+    }
+
+    func setPendingAccountSetupOnboarding(_ isPending: Bool?, userId: String) {
+        guard let isPending else {
+            pendingAccountSetupOnboarding.removeValue(forKey: userId)
+            return
+        }
+        pendingAccountSetupOnboarding[userId] = isPending
     }
 
     func setPinProtectedUserKey(key: String?, userId: String) {
@@ -340,8 +457,40 @@ class MockAppSettingsStore: AppSettingsStore { // swiftlint:disable:this type_bo
         pinProtectedUserKeyEnvelope[userId] = key
     }
 
+    func setPlanBadgeDismissed(_ dismissed: Bool, userId: String) {
+        planBadgeDismissedByUserId[userId] = dismissed
+    }
+
+    func setPremiumTrialEndAcknowledged(_ acknowledged: Bool, userId: String) {
+        premiumTrialEndAcknowledgedByUserId[userId] = acknowledged
+    }
+
+    func setPremiumTrialLastDayAlertShown(_ shown: Bool, userId: String) {
+        premiumTrialLastDayAlertShownByUserId[userId] = shown
+    }
+
+    func setPremiumTrialWelcomeShown(_ shown: Bool, userId: String) {
+        premiumTrialWelcomeShownByUserId[userId] = shown
+    }
+
     func setPremiumUpgradeBannerDismissed(_ dismissed: Bool, userId: String) {
         premiumUpgradeBannerDismissedByUserId[userId] = dismissed
+    }
+
+    func setPremiumUpgradePending(_ pending: Bool, userId: String) {
+        premiumUpgradePendingByUserId[userId] = pending
+    }
+
+    func setPreviousPersonalPremium(_ previousPersonalPremium: Bool?, userId: String) {
+        previousPersonalPremiumByUserId[userId] = previousPersonalPremium
+    }
+
+    func setSubscriptionAttentionCardVisible(_ visible: Bool, userId: String) {
+        subscriptionAttentionCardVisibleByUserId[userId] = visible
+    }
+
+    func setUpgradedToPremiumActionCardVisible(_ visible: Bool, userId: String) {
+        upgradedToPremiumCardVisibleByUserId[userId] = visible
     }
 
     func setAccountCreationEnvironmentURLs(environmentURLData: EnvironmentURLData, email: String) {
@@ -376,6 +525,14 @@ class MockAppSettingsStore: AppSettingsStore { // swiftlint:disable:this type_bo
         unsuccessfulUnlockAttempts[userId] = attempts
     }
 
+    func setUserKeyId(_ keyId: String?, userId: String) {
+        guard let keyId else {
+            userKeyIdByUserId.removeValue(forKey: userId)
+            return
+        }
+        userKeyIdByUserId[userId] = keyId
+    }
+
     func setUsernameGenerationOptions(_ options: UsernameGenerationOptions?, userId: String) {
         guard let options else {
             usernameGenerationOptions.removeValue(forKey: userId)
@@ -386,6 +543,14 @@ class MockAppSettingsStore: AppSettingsStore { // swiftlint:disable:this type_bo
 
     func setUsesKeyConnector(_ usesKeyConnector: Bool, userId: String) {
         self.usesKeyConnector[userId] = usesKeyConnector
+    }
+
+    func setV2EncryptedMigrationsGracePeriodStart(_ date: V2EncryptedMigrationsGracePeriodStart?, userId: String) {
+        v2EncryptedMigrationsGracePeriodStarts[userId] = date
+    }
+
+    func setV2UpgradeToken(_ token: V2UpgradeToken?, userId: String) {
+        v2UpgradeTokenByUserId[userId] = token
     }
 
     func setVaultTimeout(minutes: Int, userId: String) {
@@ -412,12 +577,24 @@ class MockAppSettingsStore: AppSettingsStore { // swiftlint:disable:this type_bo
         unsuccessfulUnlockAttempts[userId] ?? 0
     }
 
+    func userKeyId(userId: String) -> String? {
+        userKeyIdByUserId[userId]
+    }
+
     func usernameGenerationOptions(userId: String) -> UsernameGenerationOptions? {
         usernameGenerationOptions[userId]
     }
 
     func usesKeyConnector(userId: String) -> Bool {
         usesKeyConnector[userId] ?? false
+    }
+
+    func v2EncryptedMigrationsGracePeriodStart(userId: String) -> V2EncryptedMigrationsGracePeriodStart? {
+        v2EncryptedMigrationsGracePeriodStarts[userId]
+    }
+
+    func v2UpgradeToken(userId: String) -> V2UpgradeToken? {
+        v2UpgradeTokenByUserId[userId]
     }
 
     func vaultTimeout(userId: String) -> Int? {

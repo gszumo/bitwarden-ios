@@ -6,16 +6,21 @@ import TestHelpers
 import XCTest
 
 @testable import BitwardenShared
+@testable import BitwardenSharedMocks
 
 // MARK: - AddEditSendItemProcessorTests
 
 class AddEditSendItemProcessorTests: BitwardenTestCase { // swiftlint:disable:this type_body_length
     // MARK: Properties
 
+    var billingRepository: MockBillingRepository!
+    var billingService: MockBillingService!
+    var configService: MockConfigService!
     var coordinator: MockCoordinator<SendItemRoute, AuthAction>!
     var errorReporter: MockErrorReporter!
     var pasteboardService: MockPasteboardService!
     var policyService: MockPolicyService!
+    var premiumUpgradeHelper: MockPremiumUpgradeHelper!
     var sendRepository: MockSendRepository!
     var reviewPromptService: MockReviewPromptService!
     var subject: AddEditSendItemProcessor!
@@ -27,15 +32,24 @@ class AddEditSendItemProcessorTests: BitwardenTestCase { // swiftlint:disable:th
 
     override func setUp() {
         super.setUp()
+        billingRepository = MockBillingRepository()
+        billingRepository.isInAppUpgradeAvailableReturnValue = false
+        billingService = MockBillingService()
+        billingService.premiumTrialStateReturnValue = .noTrial
+        configService = MockConfigService()
         coordinator = MockCoordinator()
         errorReporter = MockErrorReporter()
         pasteboardService = MockPasteboardService()
         policyService = MockPolicyService()
+        premiumUpgradeHelper = MockPremiumUpgradeHelper()
         reviewPromptService = MockReviewPromptService()
         sendRepository = MockSendRepository()
         subject = AddEditSendItemProcessor(
             coordinator: coordinator.asAnyCoordinator(),
             services: ServiceContainer.withMocks(
+                billingRepository: billingRepository,
+                billingService: billingService,
+                configService: configService,
                 errorReporter: errorReporter,
                 pasteboardService: pasteboardService,
                 policyService: policyService,
@@ -44,14 +58,18 @@ class AddEditSendItemProcessorTests: BitwardenTestCase { // swiftlint:disable:th
             ),
             state: AddEditSendItemState(),
         )
+        subject.premiumUpgradeHelper = premiumUpgradeHelper
     }
 
     override func tearDown() {
         super.tearDown()
+        billingRepository = nil
+        configService = nil
         coordinator = nil
         errorReporter = nil
         pasteboardService = nil
         policyService = nil
+        premiumUpgradeHelper = nil
         sendRepository = nil
         reviewPromptService = nil
         subject = nil
@@ -69,7 +87,7 @@ class AddEditSendItemProcessorTests: BitwardenTestCase { // swiftlint:disable:th
         await subject.perform(.copyLinkPressed)
 
         XCTAssertEqual(sendRepository.shareURLSendView, sendView)
-        XCTAssertEqual(pasteboardService.copiedString, "https://example.com")
+        XCTAssertEqual(pasteboardService.copyReceivedString, "https://example.com")
         XCTAssertEqual(
             subject.state.toast,
             Toast(title: Localizations.valueHasBeenCopied(Localizations.sendLink)),
@@ -82,7 +100,7 @@ class AddEditSendItemProcessorTests: BitwardenTestCase { // swiftlint:disable:th
         subject.state.password = "testPassword123"
         await subject.perform(.copyPasswordPressed)
 
-        XCTAssertEqual(pasteboardService.copiedString, "testPassword123")
+        XCTAssertEqual(pasteboardService.copyReceivedString, "testPassword123")
         XCTAssertEqual(
             subject.state.toast,
             Toast(title: Localizations.valueHasBeenCopied(Localizations.password)),
@@ -133,6 +151,34 @@ class AddEditSendItemProcessorTests: BitwardenTestCase { // swiftlint:disable:th
         XCTAssertEqual(coordinator.routes.last, .deleted)
     }
 
+    /// `perform(_:)` with `loadData` clears a copied Send's hide-email value when the policy
+    /// disables hide-email, so a "Make a copy" of a non-compliant Send isn't saved non-compliant.
+    @MainActor
+    func test_perform_loadData_clearsHideEmailWhenDisabledByPolicy() async {
+        let sendView = SendView.fixture(hideEmail: true)
+        subject.state = AddEditSendItemState(copyingFrom: sendView)
+        XCTAssertTrue(subject.state.isHideMyEmailOn)
+
+        policyService.getSendPolicyOptionsResult.isHideEmailDisabled = true
+        await subject.perform(.loadData)
+
+        XCTAssertFalse(subject.state.isHideMyEmailOn)
+    }
+
+    /// `perform(_:)` with `loadData` doesn't clear an existing Send's hide-email value when editing,
+    /// even if the policy disables hide-email, since the field remains editable in that case.
+    @MainActor
+    func test_perform_loadData_doesNotClearHideEmailWhenEditingDisabledByPolicy() async {
+        let sendView = SendView.fixture(hideEmail: true)
+        subject.state = AddEditSendItemState(sendView: sendView)
+        XCTAssertTrue(subject.state.isHideMyEmailOn)
+
+        policyService.getSendPolicyOptionsResult.isHideEmailDisabled = true
+        await subject.perform(.loadData)
+
+        XCTAssertTrue(subject.state.isHideMyEmailOn)
+    }
+
     /// `perform(_:)` with `loadData` loads the policy data for the view.
     @MainActor
     func test_perform_loadData_policies() async {
@@ -140,16 +186,150 @@ class AddEditSendItemProcessorTests: BitwardenTestCase { // swiftlint:disable:th
         XCTAssertFalse(subject.state.isSendDisabled)
         XCTAssertFalse(subject.state.isSendHideEmailDisabled)
 
-        policyService.policyAppliesToUserResult[.disableSend] = true
+        policyService.getSendPolicyOptionsResult.isSendDisabled = true
         await subject.perform(.loadData)
         XCTAssertTrue(subject.state.isSendDisabled)
         XCTAssertFalse(subject.state.isSendHideEmailDisabled)
 
-        policyService.policyAppliesToUserResult[.disableSend] = false
-        policyService.isSendHideEmailDisabledByPolicy = true
+        policyService.getSendPolicyOptionsResult.isSendDisabled = false
+        policyService.getSendPolicyOptionsResult.isHideEmailDisabled = true
         await subject.perform(.loadData)
         XCTAssertFalse(subject.state.isSendDisabled)
         XCTAssertTrue(subject.state.isSendHideEmailDisabled)
+    }
+
+    /// `perform(_:)` with `loadData` applies a policy-enforced access type, forcing the access type
+    /// and marking it enforced.
+    @MainActor
+    func test_perform_loadData_enforcedAccessType() async {
+        await subject.perform(.loadData)
+        XCTAssertNil(subject.state.policyEnforcedAccessType)
+
+        policyService.getSendPolicyOptionsResult.enforcedAccessType = .anyoneWithPassword
+        await subject.perform(.loadData)
+        XCTAssertEqual(subject.state.policyEnforcedAccessType, .anyoneWithPassword)
+        XCTAssertEqual(subject.state.accessType, .anyoneWithPassword)
+        XCTAssertTrue(subject.state.isAccessTypeEnforcedByPolicy)
+
+        policyService.getSendPolicyOptionsResult.enforcedAccessType = .specificPeople
+        await subject.perform(.loadData)
+        XCTAssertEqual(subject.state.policyEnforcedAccessType, .specificPeople)
+        XCTAssertEqual(subject.state.accessType, .specificPeople)
+    }
+
+    /// `perform(_:)` with `loadData` sets `isPremiumTrialActive` while the user's reverse Premium
+    /// trial is running.
+    @MainActor
+    func test_perform_loadData_premiumTrial_active() async {
+        billingService.premiumTrialStateReturnValue = .active(
+            daysLeft: 30,
+            endDate: Date(year: 2027, month: 1, day: 2),
+        )
+
+        await subject.perform(.loadData)
+
+        XCTAssertTrue(subject.state.isPremiumTrialActive)
+    }
+
+    /// `perform(_:)` with `loadData` leaves `isPremiumTrialActive` off without a running trial.
+    @MainActor
+    func test_perform_loadData_premiumTrial_notActive() async {
+        await subject.perform(.loadData)
+
+        XCTAssertFalse(subject.state.isPremiumTrialActive)
+    }
+
+    /// `perform(_:)` with `loadData` shows an alert and exits the flow when the current Send type
+    /// conflicts with the policy-enforced Send type.
+    @MainActor
+    func test_perform_loadData_enforcedSendType_mismatch() async throws {
+        subject.state.type = .file
+        policyService.getSendPolicyOptionsResult.enforcedSendType = .text
+        await subject.perform(.loadData)
+
+        XCTAssertEqual(coordinator.alertShown, [.sendTypeRestrictedByPolicy(.text) {}])
+        XCTAssertFalse(subject.state.hasPremium)
+
+        let alert = try XCTUnwrap(coordinator.alertShown.last)
+        try await alert.tapAction(title: Localizations.ok)
+        XCTAssertEqual(coordinator.routes.last, .cancel)
+    }
+
+    /// `perform(_:)` with `loadData` does not show an alert when the current Send type matches
+    /// the policy-enforced Send type.
+    @MainActor
+    func test_perform_loadData_enforcedSendType_matching() async {
+        subject.state.type = .text
+        policyService.getSendPolicyOptionsResult.enforcedSendType = .text
+        await subject.perform(.loadData)
+
+        XCTAssertTrue(coordinator.alertShown.isEmpty)
+    }
+
+    /// `perform(_:)` with `loadData` does not show an alert when editing an existing Send whose
+    /// type no longer matches a policy that was enforced after the Send was created.
+    @MainActor
+    func test_perform_loadData_enforcedSendType_editModeMismatch() async {
+        subject.state.mode = .edit
+        subject.state.type = .file
+        policyService.getSendPolicyOptionsResult.enforcedSendType = .text
+        await subject.perform(.loadData)
+
+        XCTAssertTrue(coordinator.alertShown.isEmpty)
+    }
+
+    /// `perform(_:)` with `loadData` applies a policy-enforced deletion date, forcing the deletion
+    /// date and marking it enforced.
+    @MainActor
+    func test_perform_loadData_enforcedDeletionDate() async {
+        await subject.perform(.loadData)
+        XCTAssertNil(subject.state.policyEnforcedDeletionDate)
+        XCTAssertFalse(subject.state.isDeletionDateEnforcedByPolicy)
+
+        policyService.getSendPolicyOptionsResult.enforcedDeletionDateHours = 168
+        await subject.perform(.loadData)
+        XCTAssertEqual(subject.state.policyEnforcedDeletionDate, .sevenDays)
+        XCTAssertEqual(subject.state.deletionDate, .sevenDays)
+        XCTAssertTrue(subject.state.isDeletionDateEnforcedByPolicy)
+    }
+
+    /// `perform(_:)` with `loadData` leaves the deletion date unchanged when no deletion date is
+    /// enforced by policy.
+    @MainActor
+    func test_perform_loadData_noEnforcedDeletionDate() async {
+        subject.state.deletionDate = .oneDay
+        await subject.perform(.loadData)
+        XCTAssertNil(subject.state.policyEnforcedDeletionDate)
+        XCTAssertFalse(subject.state.isDeletionDateEnforcedByPolicy)
+        XCTAssertEqual(subject.state.deletionDate, .oneDay)
+    }
+
+    /// `perform(_:)` with `loadData` does not overwrite the deletion date when editing an existing
+    /// Send, even if a deletion date is enforced by policy: the persisted date was valid relative
+    /// to the Send's creation date, and replacing it with a preset value would recalculate it
+    /// relative to now on save, which could push it past what the policy allows. The menu is still
+    /// marked as enforced so it can't be changed.
+    @MainActor
+    func test_perform_loadData_enforcedDeletionDate_editMode() async {
+        let sendView = SendView.fixture(deletionDate: Date(year: 2023, month: 11, day: 5, hour: 9, minute: 41))
+        subject.state = AddEditSendItemState(sendView: sendView)
+        policyService.getSendPolicyOptionsResult.enforcedDeletionDateHours = 168
+        await subject.perform(.loadData)
+
+        XCTAssertEqual(subject.state.policyEnforcedDeletionDate, .sevenDays)
+        XCTAssertEqual(subject.state.deletionDate, .custom(sendView.deletionDate))
+        XCTAssertTrue(subject.state.isDeletionDateEnforcedByPolicy)
+    }
+
+    /// `perform(_:)` with `loadData` loads whether the Send Controls policy feature flag is enabled.
+    @MainActor
+    func test_perform_loadData_sendControlsPolicyFlag() async {
+        await subject.perform(.loadData)
+        XCTAssertFalse(subject.state.isSendControlsPolicyEnabled)
+
+        configService.featureFlagsBool[.sendControls] = true
+        await subject.perform(.loadData)
+        XCTAssertTrue(subject.state.isSendControlsPolicyEnabled)
     }
 
     /// `perform(_:)` with `loadData` loads the correct maximum access count in the TextField.
@@ -182,6 +362,53 @@ class AddEditSendItemProcessorTests: BitwardenTestCase { // swiftlint:disable:th
             Localizations.removingSendPassword,
         )
         XCTAssertEqual(subject.state.toast, Toast(title: Localizations.sendPasswordRemoved))
+    }
+
+    /// `perform(_:)` with `sendListItemRow(removePassword())` preserves the policy and premium
+    /// state on the rebuilt state so that a policy-enforced access type remains enforced after
+    /// the password is removed.
+    @MainActor
+    func test_perform_removePassword_success_preservesPolicyState() async throws {
+        let sendView = SendView.fixture(id: "SEND_ID")
+        subject.state.originalSendView = sendView
+        subject.state.isSendControlsPolicyEnabled = true
+        subject.state.hasPremium = true
+        subject.state.sendPolicyOptions = SendPolicyOptions(enforcedAccessType: .specificPeople)
+        sendRepository.removePasswordFromSendResult = .success(sendView)
+        await subject.perform(.removePassword)
+
+        let alert = try XCTUnwrap(coordinator.alertShown.last)
+        try await alert.tapAction(title: Localizations.remove)
+
+        XCTAssertTrue(subject.state.isSendControlsPolicyEnabled)
+        XCTAssertTrue(subject.state.hasPremium)
+        XCTAssertEqual(subject.state.sendPolicyOptions.enforcedAccessType, .specificPeople)
+        XCTAssertEqual(subject.state.accessType, .specificPeople)
+        XCTAssertTrue(subject.state.isAccessTypeEnforcedByPolicy)
+    }
+
+    /// `perform(_:)` with `sendListItemRow(removePassword())` leaves the Send's actual deletion
+    /// date untouched when a deletion date is enforced by policy, while still marking the menu as
+    /// enforced, so removing the password doesn't push the date past what the policy allows
+    /// relative to the Send's original creation date.
+    @MainActor
+    func test_perform_removePassword_success_preservesPolicyEnforcedDeletionDate() async throws {
+        let sendView = SendView.fixture(
+            id: "SEND_ID",
+            deletionDate: Date(year: 2023, month: 11, day: 5, hour: 9, minute: 41),
+        )
+        subject.state.originalSendView = sendView
+        subject.state.isSendControlsPolicyEnabled = true
+        subject.state.sendPolicyOptions = SendPolicyOptions(enforcedDeletionDateHours: 168)
+        sendRepository.removePasswordFromSendResult = .success(sendView)
+        await subject.perform(.removePassword)
+
+        let alert = try XCTUnwrap(coordinator.alertShown.last)
+        try await alert.tapAction(title: Localizations.remove)
+
+        XCTAssertEqual(subject.state.sendPolicyOptions.enforcedDeletionDateHours, 168)
+        XCTAssertEqual(subject.state.deletionDate, .custom(sendView.deletionDate))
+        XCTAssertTrue(subject.state.isDeletionDateEnforcedByPolicy)
     }
 
     /// `perform(_:)` with `sendListItemRow(removePassword())` uses the send repository to remove
@@ -300,11 +527,27 @@ class AddEditSendItemProcessorTests: BitwardenTestCase { // swiftlint:disable:th
         XCTAssertTrue(coordinator.loadingOverlaysShown.isEmpty)
         XCTAssertNil(sendRepository.addTextSendSendView)
         XCTAssertEqual(coordinator.alertShown, [
-            .validationFieldRequired(fieldName: Localizations.name),
+            .validationFieldRequired(fieldName: Localizations.sendName),
         ])
     }
 
-    /// `perform(_:)` with `.savePressed` and no premium shows a validation alert.
+    /// `perform(_:)` with `.savePressed` for a text send with no text shows a validation alert.
+    @MainActor
+    func test_perform_savePressed_add_noTextToShare() async {
+        subject.state.name = "Name"
+        subject.state.type = .text
+        subject.state.text = ""
+        await subject.perform(.savePressed)
+
+        XCTAssertTrue(coordinator.loadingOverlaysShown.isEmpty)
+        XCTAssertNil(sendRepository.addTextSendSendView)
+        XCTAssertEqual(coordinator.alertShown, [
+            .validationFieldRequired(fieldName: Localizations.textToShare),
+        ])
+    }
+
+    /// `perform(_:)` with `.savePressed` and no Premium shows a Premium required alert with
+    /// an upgrade action.
     @MainActor
     func test_perform_savePressed_add_file_noPremium() async {
         sendRepository.doesActivateAccountHavePremiumResult = false
@@ -316,16 +559,15 @@ class AddEditSendItemProcessorTests: BitwardenTestCase { // swiftlint:disable:th
 
         XCTAssertTrue(coordinator.loadingOverlaysShown.isEmpty)
         XCTAssertNil(sendRepository.addTextSendSendView)
-        XCTAssertEqual(coordinator.alertShown, [
-            Alert.defaultAlert(message: Localizations.sendFilePremiumRequired),
-        ])
+        XCTAssertEqual(coordinator.alertShown, [.fileSendPremiumRequired(isInAppUpgradeAvailable: false) {}])
     }
 
-    /// `perform(_:)` with `.savePressed` and an unverified email shows a validation alert.
+    /// `perform(_:)` with `.savePressed` and no Premium shows a Premium required alert with an
+    /// "Explore Premium" action when the in-app upgrade is available.
     @MainActor
-    func test_perform_savePressed_add_file_noVerifiedEmail() async {
-        sendRepository.doesActivateAccountHavePremiumResult = true
-        sendRepository.doesActiveAccountHaveVerifiedEmailResult = .success(false)
+    func test_perform_savePressed_add_file_noPremium_inAppUpgradeAvailable() async {
+        billingRepository.isInAppUpgradeAvailableReturnValue = true
+        sendRepository.doesActivateAccountHavePremiumResult = false
         subject.state.name = "Name"
         subject.state.fileData = Data("example".utf8)
         subject.state.fileName = "filename"
@@ -334,16 +576,50 @@ class AddEditSendItemProcessorTests: BitwardenTestCase { // swiftlint:disable:th
 
         XCTAssertTrue(coordinator.loadingOverlaysShown.isEmpty)
         XCTAssertNil(sendRepository.addTextSendSendView)
-        XCTAssertEqual(coordinator.alertShown, [
-            Alert.defaultAlert(message: Localizations.sendFileEmailVerificationRequired),
-        ])
+        XCTAssertEqual(coordinator.alertShown, [.fileSendPremiumRequired(isInAppUpgradeAvailable: true) {}])
+    }
+
+    /// `perform(_:)` with `.savePressed` tapping "Upgrade to Premium" in the Premium required
+    /// alert triggers the Premium upgrade flow.
+    @MainActor
+    func test_perform_savePressed_add_file_noPremium_upgradeAction() async throws {
+        sendRepository.doesActivateAccountHavePremiumResult = false
+        subject.state.name = "Name"
+        subject.state.fileData = Data("example".utf8)
+        subject.state.fileName = "filename"
+        subject.state.type = .file
+        await subject.perform(.savePressed)
+
+        let alert = try XCTUnwrap(coordinator.alertShown.last)
+        try await alert.tapAction(title: Localizations.upgradeToPremium)
+
+        try await waitForAsync { self.premiumUpgradeHelper.navigateToPremiumUpgradeCalled }
+        XCTAssertTrue(premiumUpgradeHelper.navigateToPremiumUpgradeCalled)
+    }
+
+    /// `perform(_:)` with `.savePressed` and valid file input saves the file Send.
+    @MainActor
+    func test_perform_savePressed_add_file_success() async {
+        sendRepository.doesActivateAccountHavePremiumResult = true
+        let sendView = SendView.fixture(id: "SEND_ID", name: "Name", type: .file)
+        sendRepository.addFileSendResult = .success(sendView)
+        subject.state.mode = .add
+        subject.state.name = "Name"
+        subject.state.fileData = Data("example".utf8)
+        subject.state.fileName = "filename"
+        subject.state.type = .file
+        await subject.perform(.savePressed)
+
+        XCTAssertTrue(coordinator.alertShown.isEmpty)
+        XCTAssertEqual(sendRepository.addFileSendSendView?.name, "Name")
+        XCTAssertEqual(sendRepository.addFileSendData, Data("example".utf8))
+        XCTAssertEqual(coordinator.routes.last, .complete(sendView))
     }
 
     /// `perform(_:)` with `.savePressed` and no file data shows a validation alert.
     @MainActor
     func test_perform_savePressed_add_file_noFileData() async {
         sendRepository.doesActivateAccountHavePremiumResult = true
-        sendRepository.doesActiveAccountHaveVerifiedEmailResult = .success(true)
         subject.state.name = "Name"
         subject.state.fileData = nil
         subject.state.fileName = "filename"
@@ -365,7 +641,6 @@ class AddEditSendItemProcessorTests: BitwardenTestCase { // swiftlint:disable:th
     @MainActor
     func test_perform_savePressed_add_file_noFileName() async {
         sendRepository.doesActivateAccountHavePremiumResult = true
-        sendRepository.doesActiveAccountHaveVerifiedEmailResult = .success(true)
         subject.state.name = "Name"
         subject.state.fileData = Data("example".utf8)
         subject.state.fileName = nil
@@ -387,7 +662,6 @@ class AddEditSendItemProcessorTests: BitwardenTestCase { // swiftlint:disable:th
     @MainActor
     func test_perform_savePressed_add_file_fileDataTooLarge() async {
         sendRepository.doesActivateAccountHavePremiumResult = true
-        sendRepository.doesActiveAccountHaveVerifiedEmailResult = .success(true)
         subject.state.name = "Name"
         subject.state.fileData = Data(String(repeating: "a", count: Constants.maxFileSizeBytes + 1).utf8)
         subject.state.fileName = "filename"
@@ -402,6 +676,46 @@ class AddEditSendItemProcessorTests: BitwardenTestCase { // swiftlint:disable:th
                 title: Localizations.anErrorHasOccurred,
                 message: Localizations.maxFileSize,
             ),
+        ])
+    }
+
+    /// `perform(_:)` with `.savePressed` and an unrecognized send type shows an error alert
+    /// instead of saving, since the type can't be mapped to an SDK `SendType`.
+    @MainActor
+    func test_perform_savePressed_add_unknownType_showsErrorAlert() async throws {
+        subject.state.name = "Name"
+        subject.state.type = .unknown
+
+        await subject.perform(.savePressed)
+
+        XCTAssertFalse(coordinator.isLoadingOverlayShowing)
+        XCTAssertNil(sendRepository.addTextSendSendView)
+        XCTAssertNil(sendRepository.addFileSendSendView)
+
+        let errorAlertWithRetry = try XCTUnwrap(coordinator.errorAlertsWithRetryShown.last)
+        guard case DataMappingError.invalidData = errorAlertWithRetry.error else {
+            return XCTFail("Expected DataMappingError.invalidData, got \(errorAlertWithRetry.error)")
+        }
+    }
+
+    /// `perform(_:)` with `.savePressed` shows a validation alert when "Anyone with password" access
+    /// is selected and no password is set, even when policy doesn't enforce password access. This
+    /// covers copying a password-protected Send: the copy preselects "Anyone with password" but
+    /// carries no password, so a password must still be required.
+    @MainActor
+    func test_perform_savePressed_anyoneWithPassword_noPasswordAndNotEnforcedByPolicy() async {
+        let sendView = SendView.fixture(hasPassword: true, type: .text)
+        subject.state = AddEditSendItemState(copyingFrom: sendView)
+        subject.state.name = "Name"
+        subject.state.type = .text
+        subject.state.text = "Text"
+
+        await subject.perform(.savePressed)
+
+        XCTAssertTrue(coordinator.loadingOverlaysShown.isEmpty)
+        XCTAssertNil(sendRepository.addTextSendSendView)
+        XCTAssertEqual(coordinator.alertShown, [
+            .validationFieldRequired(fieldName: Localizations.password),
         ])
     }
 
@@ -434,7 +748,7 @@ class AddEditSendItemProcessorTests: BitwardenTestCase { // swiftlint:disable:th
 
         XCTAssertFalse(coordinator.isLoadingOverlayShowing)
         XCTAssertEqual(sendRepository.shareURLSendView, sendView)
-        XCTAssertEqual(pasteboardService.copiedString, "https://example.com")
+        XCTAssertEqual(pasteboardService.copyReceivedString, "https://example.com")
         XCTAssertEqual(
             subject.state.toast,
             Toast(title: Localizations.valueHasBeenCopied(Localizations.sendLink)),
@@ -515,8 +829,121 @@ class AddEditSendItemProcessorTests: BitwardenTestCase { // swiftlint:disable:th
         XCTAssertTrue(coordinator.loadingOverlaysShown.isEmpty)
         XCTAssertNil(sendRepository.updateSendSendView)
         XCTAssertEqual(coordinator.alertShown, [
-            .validationFieldRequired(fieldName: Localizations.name),
+            .validationFieldRequired(fieldName: Localizations.sendName),
         ])
+    }
+
+    /// `perform(_:)` with `.savePressed` while editing a text send with the text cleared shows a
+    /// validation alert.
+    @MainActor
+    func test_perform_savePressed_edit_noTextToShare() async {
+        let sendView = SendView.fixture(
+            id: "SEND_ID",
+            name: "Name",
+            type: .text,
+            text: SendTextView(text: "Text", hidden: false),
+        )
+        subject.state = AddEditSendItemState(sendView: sendView)
+        subject.state.text = ""
+        await subject.perform(.savePressed)
+
+        XCTAssertTrue(coordinator.loadingOverlaysShown.isEmpty)
+        XCTAssertNil(sendRepository.updateSendSendView)
+        XCTAssertEqual(coordinator.alertShown, [
+            .validationFieldRequired(fieldName: Localizations.textToShare),
+        ])
+    }
+
+    /// `perform(_:)` with `.savePressed` shows a validation alert when password access is enforced
+    /// by policy and no password is set.
+    @MainActor
+    func test_perform_savePressed_passwordEnforced_noPassword() async {
+        subject.state.name = "Name"
+        subject.state.type = .text
+        subject.state.text = "Text"
+        subject.state.accessType = .anyoneWithPassword
+        subject.state.sendPolicyOptions.enforcedAccessType = .anyoneWithPassword
+        subject.state.password = ""
+        await subject.perform(.savePressed)
+
+        XCTAssertTrue(coordinator.loadingOverlaysShown.isEmpty)
+        XCTAssertNil(sendRepository.addTextSendSendView)
+        XCTAssertEqual(coordinator.alertShown, [
+            .validationFieldRequired(fieldName: Localizations.password),
+        ])
+    }
+
+    /// `perform(_:)` with `.savePressed` succeeds when password access is enforced by policy and the
+    /// edited send already has a password, even if the password field is left empty.
+    @MainActor
+    func test_perform_savePressed_passwordEnforced_editExistingPassword() async {
+        let sendView = SendView.fixture(
+            id: "SEND_ID",
+            name: "Name",
+            hasPassword: true,
+            text: SendTextView(text: "Text", hidden: false),
+        )
+        subject.state = AddEditSendItemState(sendView: sendView)
+        subject.state.sendPolicyOptions.enforcedAccessType = .anyoneWithPassword
+        subject.state.password = ""
+        sendRepository.updateSendResult = .success(sendView)
+
+        await subject.perform(.savePressed)
+
+        XCTAssertFalse(
+            coordinator.alertShown.contains(.validationFieldRequired(fieldName: Localizations.password)),
+        )
+        XCTAssertEqual(sendRepository.updateSendSendView?.id, "SEND_ID")
+    }
+
+    /// `perform(_:)` with `.savePressed` shows an alert listing the allowed domains when a recipient
+    /// email's domain isn't permitted by the Send Controls policy.
+    @MainActor
+    func test_perform_savePressed_specificPeople_invalidDomain() async {
+        subject.state.name = "Name"
+        subject.state.type = .text
+        subject.state.text = "Text"
+        subject.state.accessType = .specificPeople
+        subject.state.recipientEmails = ["user@notallowed.com"]
+        subject.state.sendPolicyOptions.allowedDomains = ["Acme.com", "Acme.co"]
+        await subject.perform(.savePressed)
+
+        XCTAssertTrue(coordinator.loadingOverlaysShown.isEmpty)
+        XCTAssertNil(sendRepository.addTextSendSendView)
+        XCTAssertEqual(coordinator.alertShown, [.invalidEmailAddressesForDomains(["Acme.com", "Acme.co"])])
+    }
+
+    /// `perform(_:)` with `.savePressed` saves the send when the recipient email domains are allowed
+    /// by the Send Controls policy (case-insensitively).
+    @MainActor
+    func test_perform_savePressed_specificPeople_validDomain() async {
+        subject.state.name = "Name"
+        subject.state.type = .text
+        subject.state.text = "Text"
+        subject.state.accessType = .specificPeople
+        subject.state.recipientEmails = ["User@Acme.com"]
+        subject.state.sendPolicyOptions.allowedDomains = ["acme.com"]
+        sendRepository.addTextSendResult = .success(.fixture())
+        await subject.perform(.savePressed)
+
+        XCTAssertTrue(coordinator.alertShown.isEmpty)
+        XCTAssertEqual(sendRepository.addTextSendSendView?.name, "Name")
+    }
+
+    /// `perform(_:)` with `.savePressed` doesn't apply domain validation when the policy specifies no
+    /// allowed domains.
+    @MainActor
+    func test_perform_savePressed_specificPeople_noAllowedDomains() async {
+        subject.state.name = "Name"
+        subject.state.type = .text
+        subject.state.text = "Text"
+        subject.state.accessType = .specificPeople
+        subject.state.recipientEmails = ["user@anywhere.com"]
+        sendRepository.addTextSendResult = .success(.fixture())
+        await subject.perform(.savePressed)
+
+        XCTAssertTrue(coordinator.alertShown.isEmpty)
+        XCTAssertEqual(sendRepository.addTextSendSendView?.name, "Name")
     }
 
     /// `receive(_:)` with `.chooseFilePressed` navigates to the document browser.
@@ -590,6 +1017,18 @@ class AddEditSendItemProcessorTests: BitwardenTestCase { // swiftlint:disable:th
 
         try await alert.tapAction(title: Localizations.yes)
         XCTAssertEqual(coordinator.routes.last, .generator)
+    }
+
+    /// `receive(_:)` with `.generatePasswordPressed` does nothing when editing a Send that already
+    /// has a password.
+    @MainActor
+    func test_receive_generatePasswordPressed_passwordFieldDisabled() {
+        subject.state.mode = .edit
+        subject.state.originalSendView = .fixture(hasPassword: true)
+        subject.receive(.generatePasswordPressed)
+
+        XCTAssertTrue(coordinator.routes.isEmpty)
+        XCTAssertTrue(coordinator.alertShown.isEmpty)
     }
 
     /// `didCancelGenerator()` dismisses the generator.
@@ -696,6 +1135,17 @@ class AddEditSendItemProcessorTests: BitwardenTestCase { // swiftlint:disable:th
         XCTAssertEqual(subject.state.password, "password")
     }
 
+    /// `receive(_:)` with `.passwordChanged` doesn't update the password when editing a Send that
+    /// already has a password.
+    @MainActor
+    func test_receive_passwordChanged_passwordFieldDisabled() {
+        subject.state.mode = .edit
+        subject.state.originalSendView = .fixture(hasPassword: true)
+        subject.receive(.passwordChanged("password"))
+
+        XCTAssertEqual(subject.state.password, "")
+    }
+
     /// `receive(_:)` with `.passwordVisibleChanged` updates the password visibility.
     @MainActor
     func test_receive_passwordVisibleChanged() {
@@ -732,20 +1182,9 @@ class AddEditSendItemProcessorTests: BitwardenTestCase { // swiftlint:disable:th
         XCTAssertEqual(subject.state.accessType, .anyoneWithPassword)
     }
 
-    /// `receive(_:)` with `.accessTypeChanged` to specific people adds an empty email row for premium users.
+    /// `receive(_:)` with `.accessTypeChanged` to specific people preserves existing recipient emails.
     @MainActor
-    func test_receive_accessTypeChanged_specificPeople_addsEmptyEmail() {
-        subject.state.hasPremium = true
-        subject.state.accessType = .anyoneWithLink
-        subject.state.recipientEmails = []
-        subject.receive(.accessTypeChanged(.specificPeople))
-        XCTAssertEqual(subject.state.accessType, .specificPeople)
-        XCTAssertEqual(subject.state.recipientEmails, [""])
-    }
-
-    /// `receive(_:)` with `.accessTypeChanged` to specific people doesn't add email if already exists.
-    @MainActor
-    func test_receive_accessTypeChanged_specificPeople_existingEmails() {
+    func test_receive_accessTypeChanged_specificPeople_preservesExistingEmails() {
         subject.state.hasPremium = true
         subject.state.accessType = .anyoneWithLink
         subject.state.recipientEmails = ["test@example.com"]
@@ -754,7 +1193,7 @@ class AddEditSendItemProcessorTests: BitwardenTestCase { // swiftlint:disable:th
         XCTAssertEqual(subject.state.recipientEmails, ["test@example.com"])
     }
 
-    /// `receive(_:)` with `.accessTypeChanged` to specific people shows premium alert for non-premium users.
+    /// `receive(_:)` with `.accessTypeChanged` to specific people shows Premium alert for non-Premium users.
     @MainActor
     func test_receive_accessTypeChanged_specificPeople_nonPremium_showsAlert() async throws {
         subject.state.hasPremium = false
@@ -765,23 +1204,43 @@ class AddEditSendItemProcessorTests: BitwardenTestCase { // swiftlint:disable:th
         XCTAssertEqual(subject.state.accessType, .anyoneWithLink)
 
         // Alert should be shown
+        try await waitForAsync { !self.coordinator.alertShown.isEmpty }
         let alert = try XCTUnwrap(coordinator.alertShown.last)
         XCTAssertEqual(alert.title, Localizations.premiumSubscriptionRequired)
         XCTAssertEqual(alert.message, Localizations.sharingWithSpecificPeopleIsPremiumFeatureDescriptionLong)
+        XCTAssertEqual(alert.alertActions.first?.title, Localizations.upgradeToPremium)
     }
 
-    /// `receive(_:)` with `.accessTypeChanged` to specific people opens upgrade URL when user taps
-    /// "Upgrade to Premium" in the alert.
+    /// `receive(_:)` with `.accessTypeChanged` to specific people titles the upgrade action
+    /// "Explore Premium" for non-Premium users when the in-app upgrade is available.
+    @MainActor
+    func test_receive_accessTypeChanged_specificPeople_nonPremium_inAppUpgradeAvailable() async throws {
+        billingRepository.isInAppUpgradeAvailableReturnValue = true
+        subject.state.hasPremium = false
+        subject.state.accessType = .anyoneWithLink
+        subject.receive(.accessTypeChanged(.specificPeople))
+
+        try await waitForAsync { !self.coordinator.alertShown.isEmpty }
+        let alert = try XCTUnwrap(coordinator.alertShown.last)
+        XCTAssertEqual(alert.title, Localizations.premiumSubscriptionRequired)
+        XCTAssertEqual(alert.message, Localizations.sharingWithSpecificPeopleIsPremiumFeatureDescriptionLong)
+        XCTAssertEqual(alert.alertActions.first?.title, Localizations.explorePremium)
+    }
+
+    /// `receive(_:)` with `.accessTypeChanged` to specific people triggers the Premium upgrade
+    /// helper when user taps "Upgrade to Premium" in the alert.
     @MainActor
     func test_receive_accessTypeChanged_specificPeople_nonPremium_upgradeAction() async throws {
         subject.state.hasPremium = false
         subject.state.accessType = .anyoneWithLink
         subject.receive(.accessTypeChanged(.specificPeople))
 
+        try await waitForAsync { !self.coordinator.alertShown.isEmpty }
         let alert = try XCTUnwrap(coordinator.alertShown.last)
         try await alert.tapAction(title: Localizations.upgradeToPremium)
+        try await waitForAsync { self.premiumUpgradeHelper.navigateToPremiumUpgradeCalled }
 
-        XCTAssertNotNil(subject.state.url)
+        XCTAssertTrue(premiumUpgradeHelper.navigateToPremiumUpgradeCalled)
     }
 
     /// `receive(_:)` with `.addRecipientEmail` adds an empty email to the list and focuses it.
@@ -850,6 +1309,8 @@ class AddEditSendItemProcessorTests: BitwardenTestCase { // swiftlint:disable:th
     @MainActor
     func test_perform_savePressed_specificPeople_invalidEmail() async {
         subject.state.name = "Name"
+        subject.state.type = .text
+        subject.state.text = "Text"
         subject.state.accessType = .specificPeople
         subject.state.recipientEmails = ["invalidemail"]
         await subject.perform(.savePressed)
@@ -864,6 +1325,8 @@ class AddEditSendItemProcessorTests: BitwardenTestCase { // swiftlint:disable:th
     @MainActor
     func test_perform_savePressed_specificPeople_noEmails() async {
         subject.state.name = "Name"
+        subject.state.type = .text
+        subject.state.text = "Text"
         subject.state.accessType = .specificPeople
         subject.state.recipientEmails = []
         await subject.perform(.savePressed)
@@ -880,6 +1343,7 @@ class AddEditSendItemProcessorTests: BitwardenTestCase { // swiftlint:disable:th
     func test_perform_savePressed_specificPeople_normalizesEmails() async {
         subject.state.name = "Name"
         subject.state.type = .text
+        subject.state.text = "Text"
         subject.state.accessType = .specificPeople
         subject.state.recipientEmails = ["  TEST@Example.COM  ", "  Another@TEST.com\n", ""]
         subject.state.deletionDate = .custom(deletionDate)
@@ -900,6 +1364,8 @@ class AddEditSendItemProcessorTests: BitwardenTestCase { // swiftlint:disable:th
     @MainActor
     func test_perform_savePressed_specificPeople_onlyEmptyEmails() async {
         subject.state.name = "Name"
+        subject.state.type = .text
+        subject.state.text = "Text"
         subject.state.accessType = .specificPeople
         subject.state.recipientEmails = ["", ""]
         await subject.perform(.savePressed)
@@ -914,6 +1380,8 @@ class AddEditSendItemProcessorTests: BitwardenTestCase { // swiftlint:disable:th
     @MainActor
     func test_perform_savePressed_specificPeople_onlyWhitespaceEmails() async {
         subject.state.name = "Name"
+        subject.state.type = .text
+        subject.state.text = "Text"
         subject.state.accessType = .specificPeople
         subject.state.recipientEmails = ["   ", "\t\n", "  "]
         await subject.perform(.savePressed)
@@ -929,6 +1397,7 @@ class AddEditSendItemProcessorTests: BitwardenTestCase { // swiftlint:disable:th
     func test_perform_savePressed_specificPeople_validEmails() async {
         subject.state.name = "Name"
         subject.state.type = .text
+        subject.state.text = "Text"
         subject.state.accessType = .specificPeople
         subject.state.recipientEmails = ["test@example.com", "another@example.com"]
         subject.state.deletionDate = .custom(deletionDate)
@@ -947,7 +1416,7 @@ class AddEditSendItemProcessorTests: BitwardenTestCase { // swiftlint:disable:th
 
     // MARK: LoadData Tests
 
-    /// `perform(_:)` with `loadData` loads the premium status.
+    /// `perform(_:)` with `loadData` loads the Premium status.
     @MainActor
     func test_perform_loadData_premium() async {
         sendRepository.doesActivateAccountHavePremiumResult = true
@@ -957,7 +1426,7 @@ class AddEditSendItemProcessorTests: BitwardenTestCase { // swiftlint:disable:th
         XCTAssertTrue(subject.state.hasPremium)
     }
 
-    /// `perform(_:)` with `loadData` loads false for premium when not available.
+    /// `perform(_:)` with `loadData` loads false for Premium when not available.
     @MainActor
     func test_perform_loadData_noPremium() async {
         sendRepository.doesActivateAccountHavePremiumResult = false

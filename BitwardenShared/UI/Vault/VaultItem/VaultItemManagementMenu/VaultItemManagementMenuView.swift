@@ -24,11 +24,17 @@ struct VaultItemManagementMenuView: View {
     /// The flag for whether to show the move to organization options.
     let isMoveToOrganizationEnabled: Bool
 
+    /// Whether the user's reverse Premium trial is running.
+    var isPremiumTrialActive = false
+
     /// The flag for whether to show the restore option.
     let isRestoreEnabled: Bool
 
     /// The flag for whether to show the unarchive option.
     let isUnarchiveEnabled: Bool
+
+    /// Whether the `vfo1-foundation` feature flag is enabled.
+    let isVfo1FoundationFeatureFlagEnabled: Bool
 
     /// The `Store` for this view.
     @ObservedObject var store: Store<Void, VaultItemManagementMenuAction, VaultItemManagementMenuEffect>
@@ -42,8 +48,10 @@ struct VaultItemManagementMenuView: View {
                 .accessibilityIdentifier("RestoreButton")
             }
 
-            Button(Localizations.attachments) {
+            Button {
                 store.send(.attachments)
+            } label: {
+                PremiumTrialMenuLabel(isPremiumTrialActive: isPremiumTrialActive, title: Localizations.attachments)
             }
 
             if isCloneEnabled {
@@ -53,27 +61,27 @@ struct VaultItemManagementMenuView: View {
             }
 
             if isCollectionsEnabled {
-                Button(Localizations.collections) {
+                Button(isVfo1FoundationFeatureFlagEnabled ? Localizations.sharedFolders : Localizations.collections) {
                     store.send(.editCollections)
                 }
             }
 
             if isMoveToOrganizationEnabled {
-                Button(Localizations.moveToOrganization) {
+                Button(isVfo1FoundationFeatureFlagEnabled ? Localizations.move : Localizations.moveToOrganization) {
                     store.send(.moveToOrganization)
                 }
             }
 
             if isArchiveEnabled {
-                AsyncButton(Localizations.archive) {
+                AsyncButton {
                     await store.perform(.archiveItem)
+                } label: {
+                    PremiumTrialMenuLabel(isPremiumTrialActive: isPremiumTrialActive, title: Localizations.archive)
                 }
-                .accessibilityIdentifier("ArchiveButton")
             } else if isUnarchiveEnabled {
                 AsyncButton(Localizations.unarchive) {
                     await store.perform(.unarchiveItem)
                 }
-                .accessibilityIdentifier("UnarchiveButton")
             }
 
             if isDeleteEnabled {
@@ -97,8 +105,10 @@ struct VaultItemManagementMenuView: View {
         isCollectionsEnabled: true,
         isDeleteEnabled: true,
         isMoveToOrganizationEnabled: true,
+        isPremiumTrialActive: true,
         isRestoreEnabled: true,
         isUnarchiveEnabled: false,
+        isVfo1FoundationFeatureFlagEnabled: false,
         store: Store(
             processor: StateProcessor(
                 state: (),

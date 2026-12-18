@@ -1,6 +1,5 @@
 import BitwardenKit
 import BitwardenResources
-import Combine
 import Foundation
 
 // MARK: - PremiumUpgradeProcessor
@@ -15,19 +14,16 @@ final class PremiumUpgradeProcessor: StateProcessor<
     // MARK: Types
 
     typealias Services = HasBillingService
-        & HasEnvironmentService
         & HasErrorReporter
+        & HasPremiumStatusService
 
     // MARK: Properties
 
     /// The coordinator used to manage navigation.
     private let coordinator: AnyCoordinator<BillingRoute, Void>
 
-    /// The last checkout URL returned by the billing service, used to reopen Stripe if canceled.
-    private var lastCheckoutURL: URL?
-
-    /// Cancellable for the premium checkout status subscription.
-    private var premiumStatusChangedCancellable: AnyCancellable?
+    /// The helper used to run the Stripe checkout.
+    private let checkoutHelper: PremiumCheckoutHelper
 
     /// The services used by this processor.
     private let services: Services
@@ -38,17 +34,23 @@ final class PremiumUpgradeProcessor: StateProcessor<
     ///
     /// - Parameters:
     ///   - coordinator: The coordinator used for navigation.
+    ///   - delegate: The delegate used to start the Stripe web authentication session.
     ///   - services: The services used by this processor.
     ///   - state: The initial state of the processor.
     ///
     init(
         coordinator: AnyCoordinator<BillingRoute, Void>,
+        delegate: PremiumCheckoutHelperDelegate?,
         services: Services,
         state: PremiumUpgradeState,
     ) {
+        checkoutHelper = PremiumCheckoutHelper(coordinator: coordinator, delegate: delegate, services: services)
         self.coordinator = coordinator
         self.services = services
         super.init(state: state)
+        checkoutHelper.onLoadingChanged = { [weak self] isLoading in
+            self?.state.isLoading = isLoading
+        }
     }
 
     // MARK: Methods
@@ -56,7 +58,8 @@ final class PremiumUpgradeProcessor: StateProcessor<
     override func perform(_ effect: PremiumUpgradeEffect) async {
         switch effect {
         case .appeared:
-            state.isSelfHosted = services.environmentService.region == .selfHosted
+            await services.billingService.setPlanBadgeDismissed()
+            state.isSelfHosted = await services.billingService.isSelfHosted()
             if !state.isSelfHosted {
                 await fetchPremiumPrice()
             }
@@ -64,7 +67,7 @@ final class PremiumUpgradeProcessor: StateProcessor<
             state.showPricingErrorBanner = false
             await fetchPremiumPrice()
         case .upgradeNowTapped:
-            await createCheckoutSession()
+            await checkoutHelper.startCheckout()
         }
     }
 
@@ -72,83 +75,32 @@ final class PremiumUpgradeProcessor: StateProcessor<
         switch action {
         case .cancelTapped:
             coordinator.navigate(to: .dismiss)
-        case .clearURL:
-            state.checkoutURL = nil
         case .dismissBannerTapped:
             state.isBannerDismissed = true
         case .dismissPricingErrorBannerTapped:
             state.showPricingErrorBanner = false
-        case .urlOpenFailed:
-            Task {
-                await coordinator.showErrorAlert(error: BillingError.unableToOpenCheckout)
-            }
         }
     }
 
     // MARK: Private Methods
 
-    /// Fetches the premium plan price from the billing service and updates state.
+    /// Fetches the Premium plan price from the billing service and updates state.
     /// Shows the pricing error banner on failure.
     ///
     private func fetchPremiumPrice() async {
         defer { coordinator.hideLoadingOverlay() }
         coordinator.showLoadingOverlay(title: Localizations.loading)
         do {
+            guard await !services.premiumStatusService.doesActiveAccountHavePremiumBeyondTrial() else {
+                coordinator.navigate(to: .dismiss)
+                return
+            }
             let plan = try await services.billingService.getPremiumPlan()
             state.premiumSeatPrice = plan.seat.price
             state.showPricingErrorBanner = false
         } catch {
             services.errorReporter.log(error: error)
             state.showPricingErrorBanner = true
-        }
-    }
-
-    /// Subscribes to premium checkout status updates and reacts accordingly.
-    ///
-    private func subscribeToPremiumCheckoutStatus() {
-        premiumStatusChangedCancellable = services.billingService
-            .premiumCheckoutStatusPublisher()
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] status in
-                guard let self else { return }
-                switch status {
-                case .canceled:
-                    coordinator.showAlert(.paymentNotReceivedYet {
-                        self.state.checkoutURL = self.lastCheckoutURL
-                    })
-                case .syncing:
-                    coordinator.showLoadingOverlay(title: Localizations.confirmingYourUpgrade)
-                case .confirmed:
-                    premiumStatusChangedCancellable = nil
-                    coordinator.hideLoadingOverlay()
-                    coordinator.navigate(to: .premiumUpgradeComplete)
-                case .pending:
-                    premiumStatusChangedCancellable = nil
-                    coordinator.hideLoadingOverlay()
-                    // Vault processors own the dismiss and alert for .pending.
-                }
-            }
-    }
-
-    /// Creates a checkout session by calling the billing service.
-    ///
-    private func createCheckoutSession() async {
-        do {
-            state.isLoading = true
-            coordinator.showLoadingOverlay(title: Localizations.openingCheckout)
-            let url = try await services.billingService.createCheckoutSession()
-            coordinator.hideLoadingOverlay()
-            state.isLoading = false
-            lastCheckoutURL = url
-            subscribeToPremiumCheckoutStatus()
-            state.checkoutURL = url
-        } catch {
-            coordinator.hideLoadingOverlay()
-            state.isLoading = false
-            services.errorReporter.log(error: error)
-            coordinator.showAlert(.secureCheckoutDidntLoad {
-                await self.createCheckoutSession()
-            })
         }
     }
 }

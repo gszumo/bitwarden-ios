@@ -1,6 +1,9 @@
 import BitwardenKit
 import BitwardenKitMocks
 import BitwardenResources
+import Combine
+import TestHelpers
+import UIKit
 import XCTest
 
 @testable import BitwardenShared
@@ -12,9 +15,11 @@ class AutoFillProcessorTests: BitwardenTestCase {
 
     var asSettingsMediator: MockASSettingsMediator!
     var autofillCredentialService: MockAutofillCredentialService!
+    var autofillPromptService: MockAutofillPromptService!
     var configService: MockConfigService!
     var coordinator: MockCoordinator<SettingsRoute, SettingsEvent>!
     var errorReporter: MockErrorReporter!
+    var fillAssistRepository: MockFillAssistRepository!
     var settingsRepository: MockSettingsRepository!
     var stateService: MockStateService!
     var subject: AutoFillProcessor!
@@ -26,19 +31,24 @@ class AutoFillProcessorTests: BitwardenTestCase {
 
         asSettingsMediator = MockASSettingsMediator()
         autofillCredentialService = MockAutofillCredentialService()
+        autofillPromptService = MockAutofillPromptService()
         configService = MockConfigService()
         coordinator = MockCoordinator<SettingsRoute, SettingsEvent>()
         errorReporter = MockErrorReporter()
+        fillAssistRepository = MockFillAssistRepository()
         settingsRepository = MockSettingsRepository()
         stateService = MockStateService()
+        stateService.activeAccount = .fixture()
 
         subject = AutoFillProcessor(
             coordinator: coordinator.asAnyCoordinator(),
             services: ServiceContainer.withMocks(
                 asSettingsMediator: asSettingsMediator,
                 autofillCredentialService: autofillCredentialService,
+                autofillPromptService: autofillPromptService,
                 configService: configService,
                 errorReporter: errorReporter,
+                fillAssistRepository: fillAssistRepository,
                 settingsRepository: settingsRepository,
                 stateService: stateService,
             ),
@@ -51,9 +61,11 @@ class AutoFillProcessorTests: BitwardenTestCase {
 
         asSettingsMediator = nil
         autofillCredentialService = nil
+        autofillPromptService = nil
         configService = nil
         coordinator = nil
         errorReporter = nil
+        fillAssistRepository = nil
         settingsRepository = nil
         stateService = nil
         subject = nil
@@ -77,6 +89,8 @@ class AutoFillProcessorTests: BitwardenTestCase {
     /// error occurs.
     @MainActor
     func test_perform_dismissSetUpAutofillActionCard_error() async {
+        stateService.activeAccount = nil
+
         await subject.perform(.dismissSetUpAutofillActionCard)
 
         XCTAssertEqual(coordinator.alertShown, [.defaultAlert(title: Localizations.anErrorHasOccurred)])
@@ -89,18 +103,36 @@ class AutoFillProcessorTests: BitwardenTestCase {
         autofillCredentialService.isAutofillCredentialsEnabled = false
         settingsRepository.getDefaultUriMatchTypeResult = .exact
         settingsRepository.getDisableAutoTotpCopyResult = .success(false)
+        stateService.fillAssistEnabledByUserId["1"] = false
         await subject.perform(.fetchSettingValues)
         XCTAssertEqual(subject.state.defaultUriMatchType, .exact)
         XCTAssertTrue(subject.state.isCopyTOTPToggleOn)
         XCTAssertTrue(subject.state.shouldShowPasswordAutofill)
+        XCTAssertFalse(subject.state.isFillAssistEnabled)
 
         autofillCredentialService.isAutofillCredentialsEnabled = true
         settingsRepository.getDefaultUriMatchTypeResult = .regularExpression
         settingsRepository.getDisableAutoTotpCopyResult = .success(true)
+        stateService.fillAssistEnabledByUserId["1"] = true
         await subject.perform(.fetchSettingValues)
         XCTAssertEqual(subject.state.defaultUriMatchType, .regularExpression)
         XCTAssertFalse(subject.state.isCopyTOTPToggleOn)
         XCTAssertFalse(subject.state.shouldShowPasswordAutofill)
+        XCTAssertTrue(subject.state.isFillAssistEnabled)
+    }
+
+    /// `perform(_:)` with `.fetchSettingValues` loads fill assist feature flag state.
+    @MainActor
+    func test_perform_fetchSettingValues_fillAssistFeatureFlag() async {
+        settingsRepository.getDisableAutoTotpCopyResult = .success(false)
+
+        configService.featureFlagsBool[.fillAssistTargetingRules] = true
+        await subject.perform(.fetchSettingValues)
+        XCTAssertTrue(subject.state.isFillAssistFeatureFlagEnabled)
+
+        configService.featureFlagsBool[.fillAssistTargetingRules] = false
+        await subject.perform(.fetchSettingValues)
+        XCTAssertFalse(subject.state.isFillAssistFeatureFlagEnabled)
     }
 
     /// `perform(_:)` with `.fetchSettingValues` logs an error and shows an alert if fetching the values fails.
@@ -167,6 +199,45 @@ class AutoFillProcessorTests: BitwardenTestCase {
         XCTAssertNil(subject.state.toast)
     }
 
+    /// `perform(_:)` with `.streamAutofillStatus` refreshes the autofill status and streams it to
+    /// the state when the autofill off action card feature flag is enabled.
+    @MainActor
+    func test_perform_streamAutofillStatus_flagEnabled() {
+        configService.featureFlagsBool[.autofillOffActionCard] = true
+        let autofillEnabledSubject = CurrentValueSubject<Bool?, Never>(nil)
+        autofillPromptService.autofillEnabledPublisherReturnValue = autofillEnabledSubject.eraseToAnyPublisher()
+
+        let task = Task {
+            await subject.perform(.streamAutofillStatus)
+        }
+        defer { task.cancel() }
+
+        waitFor { autofillPromptService.autofillEnabledPublisherCalled }
+        XCTAssertTrue(subject.state.isAutofillOffActionCardEnabled)
+        XCTAssertTrue(autofillPromptService.refreshAutofillStatusCalled)
+        XCTAssertNil(subject.state.isAutofillEnabled)
+        XCTAssertFalse(subject.state.shouldShowAutofillOffActionCard)
+
+        autofillEnabledSubject.send(false)
+        waitFor { subject.state.isAutofillEnabled == false }
+        XCTAssertTrue(subject.state.shouldShowAutofillOffActionCard)
+
+        autofillEnabledSubject.send(true)
+        waitFor { subject.state.isAutofillEnabled == true }
+        XCTAssertFalse(subject.state.shouldShowAutofillOffActionCard)
+    }
+
+    /// `perform(_:)` with `.streamAutofillStatus` does nothing when the autofill off action card
+    /// feature flag is disabled.
+    @MainActor
+    func test_perform_streamAutofillStatus_flagDisabled() async {
+        await subject.perform(.streamAutofillStatus)
+
+        XCTAssertFalse(subject.state.isAutofillOffActionCardEnabled)
+        XCTAssertFalse(autofillPromptService.refreshAutofillStatusCalled)
+        XCTAssertFalse(autofillPromptService.autofillEnabledPublisherCalled)
+    }
+
     /// `perform(_:)` with `.streamSettingsBadge` updates the state's badge state whenever it changes.
     @MainActor
     func test_perform_streamSettingsBadge() {
@@ -187,9 +258,55 @@ class AutoFillProcessorTests: BitwardenTestCase {
     /// `perform(_:)` with `.streamSettingsBadge` logs an error if streaming the settings badge state fails.
     @MainActor
     func test_perform_streamSettingsBadge_error() async {
+        stateService.activeAccount = nil
+
         await subject.perform(.streamSettingsBadge)
 
         XCTAssertEqual(errorReporter.errors as? [StateServiceError], [.noActiveAccount])
+    }
+
+    /// `perform(_:)` with `.turnOnAutofill` doesn't open a URL or show a toast when the request was
+    /// handled by the system.
+    @MainActor
+    func test_perform_turnOnAutofill_handled() async {
+        autofillPromptService.turnOnAutofillReturnValue = nil
+
+        await subject.perform(.turnOnAutofill)
+
+        XCTAssertTrue(autofillPromptService.turnOnAutofillCalled)
+        XCTAssertNil(subject.state.url)
+        XCTAssertNil(subject.state.toast)
+    }
+
+    /// `perform(_:)` with `.turnOnAutofill` opens the app's page in the Settings app when the OS
+    /// doesn't support a more direct option.
+    @MainActor
+    func test_perform_turnOnAutofill_openAppSettings() async {
+        autofillPromptService.turnOnAutofillReturnValue = URL(string: UIApplication.openSettingsURLString)
+
+        await subject.perform(.turnOnAutofill)
+
+        XCTAssertEqual(subject.state.url, URL(string: UIApplication.openSettingsURLString))
+    }
+
+    /// `perform(_:)` with `.windowBecameActive` refreshes the autofill status when the autofill off
+    /// action card is enabled, such as when regaining focus in Split View.
+    @MainActor
+    func test_perform_windowBecameActive_flagEnabled_refreshesAutofillStatus() async {
+        subject.state.isAutofillOffActionCardEnabled = true
+
+        await subject.perform(.windowBecameActive)
+
+        XCTAssertTrue(autofillPromptService.refreshAutofillStatusCalled)
+    }
+
+    /// `perform(_:)` with `.windowBecameActive` does nothing when the autofill off action card is
+    /// disabled.
+    @MainActor
+    func test_perform_windowBecameActive_flagDisabled_doesNothing() async {
+        await subject.perform(.windowBecameActive)
+
+        XCTAssertFalse(autofillPromptService.refreshAutofillStatusCalled)
     }
 
     /// `receive(_:)` with `.appExtensionTapped` navigates to the app extension view.
@@ -235,6 +352,47 @@ class AutoFillProcessorTests: BitwardenTestCase {
         XCTAssertNil(subject.state.toast)
     }
 
+    /// `.receive(_:)` with `.toggleFillAssist(true)` persists the value and triggers a rules sync.
+    @MainActor
+    func test_receive_toggleFillAssist_on() {
+        subject.state.isFillAssistEnabled = false
+        subject.receive(.toggleFillAssist(true))
+
+        XCTAssertTrue(subject.state.isFillAssistEnabled)
+        waitFor(stateService.fillAssistEnabledByUserId["1"] == true)
+        XCTAssertEqual(stateService.fillAssistEnabledByUserId["1"], true)
+        waitFor(fillAssistRepository.syncRulesCalled)
+        XCTAssertTrue(fillAssistRepository.syncRulesCalled)
+    }
+
+    /// `.receive(_:)` with `.toggleFillAssist(false)` persists the value and does NOT sync rules.
+    @MainActor
+    func test_receive_toggleFillAssist_off() {
+        subject.state.isFillAssistEnabled = true
+        subject.receive(.toggleFillAssist(false))
+
+        XCTAssertFalse(subject.state.isFillAssistEnabled)
+        waitFor(stateService.fillAssistEnabledByUserId["1"] == false)
+        XCTAssertEqual(stateService.fillAssistEnabledByUserId["1"], false)
+        XCTAssertFalse(fillAssistRepository.syncRulesCalled)
+    }
+
+    /// `.receive(_:)` with `.toggleFillAssist` reverts the toggle and shows an alert if persisting
+    /// the value fails.
+    @MainActor
+    func test_receive_toggleFillAssist_persistFails() {
+        subject.state.isFillAssistEnabled = false
+        stateService.setFillAssistEnabledError = BitwardenTestError.example
+
+        subject.receive(.toggleFillAssist(true))
+
+        waitFor(subject.state.isFillAssistEnabled == false)
+        XCTAssertFalse(subject.state.isFillAssistEnabled)
+        XCTAssertFalse(fillAssistRepository.syncRulesCalled)
+        XCTAssertEqual(errorReporter.errors.last as? BitwardenTestError, .example)
+        XCTAssertEqual(coordinator.errorAlertsShown.last as? BitwardenTestError, .example)
+    }
+
     /// `.receive(_:)` with  `.toggleCopyTOTPToggle` updates the state.
     @MainActor
     func test_receive_toggleCopyTOTPToggle() throws {
@@ -251,6 +409,14 @@ class AutoFillProcessorTests: BitwardenTestCase {
     func test_didEnableAutofill() {
         subject.didEnableAutofill()
         XCTAssertEqual(subject.state.toast, Toast(title: Localizations.autofillEnabled))
+    }
+
+    /// `didEnableAutofill()` doesn't show a toast when the autofill off action card is enabled.
+    @MainActor
+    func test_didEnableAutofill_autofillOffActionCardEnabled() {
+        subject.state.isAutofillOffActionCardEnabled = true
+        subject.didEnableAutofill()
+        XCTAssertNil(subject.state.toast)
     }
 
     /// Updating the default URI match type value logs an error and shows an alert if it fails.

@@ -161,7 +161,7 @@ struct ViewItemDetailsView: View { // swiftlint:disable:this type_body_length
                     name: Localizations.folderNone,
                 )
                 .padding(.leading, 8)
-                .accessibilityLabel(Localizations.folderX(Localizations.folderNone))
+                .accessibilityLabel(store.state.noFolderAccessibilityLabel)
             } else {
                 if store.state.shouldDisplayAsArchived {
                     belongingView(
@@ -193,12 +193,13 @@ struct ViewItemDetailsView: View { // swiftlint:disable:this type_body_length
     /// A section displaying where the item belongs to, i.e. organization, collections and folder.
     @ViewBuilder private var itemHeaderBelongingToSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if let organizationName = store.state.organizationName {
+            if let organizationName = store.state.organizationName,
+               let organizationAccessibilityLabel = store.state.organizationAccessibilityLabel {
                 belongingView(
                     icon: SharedAsset.Icons.business16,
                     name: organizationName,
                 )
-                .accessibilityLabel(Localizations.ownerX(organizationName))
+                .accessibilityLabel(organizationAccessibilityLabel)
                 .accessibilityHint(Localizations.itemXOfY(1, store.state.totalHeaderAdditionalItems))
             }
 
@@ -206,10 +207,10 @@ struct ViewItemDetailsView: View { // swiftlint:disable:this type_body_length
                 ForEachIndexed(store.state.cipherCollectionsToDisplay) { index, collection in
                     VStack(alignment: .leading, spacing: 0) {
                         belongingView(
-                            icon: SharedAsset.Icons.collections16,
+                            icon: store.state.collectionIcon,
                             name: collection.name,
                         )
-                        .accessibilityLabel(Localizations.collectionX(collection.name))
+                        .accessibilityLabel(store.state.collectionAccessibilityLabel(collection.name))
                         .accessibilityHint(Localizations.itemXOfY(index + 2, store.state.totalHeaderAdditionalItems))
                         .if(index == 1) { view in
                             view.accessibilityFocused($isSecondCollectionFocused)
@@ -219,12 +220,14 @@ struct ViewItemDetailsView: View { // swiftlint:disable:this type_body_length
                 }
             }
 
-            if store.state.shouldDisplayFolder, let folderName = store.state.folderName {
+            if store.state.shouldDisplayFolder,
+               let folderName = store.state.folderName,
+               let folderAccessibilityLabel = store.state.folderAccessibilityLabel {
                 belongingView(
                     icon: SharedAsset.Icons.folder16,
                     name: folderName,
                 )
-                .accessibilityLabel(Localizations.folderX(folderName))
+                .accessibilityLabel(folderAccessibilityLabel)
                 .accessibilityHint(
                     Localizations.itemXOfY(
                         store.state.totalHeaderAdditionalItems,
@@ -246,11 +249,11 @@ struct ViewItemDetailsView: View { // swiftlint:disable:this type_body_length
                 Image(decorative: placeholderIconAsset)
                     .resizable()
                     .scaledToFit()
-                    .foregroundStyle(SharedAsset.Colors.illustrationOutline.swiftUIColor)
+                    .foregroundStyle(SharedAsset.Colors.illustrationStroke.swiftUIColor)
                     .accessibilityHidden(true)
                     .imageStyle(.viewIcon(size: 24))
                     .withCircularBackground(
-                        color: SharedAsset.Colors.illustrationBgPrimary.swiftUIColor,
+                        color: SharedAsset.Colors.illustrationFillPrimary.swiftUIColor,
                         width: 36,
                         height: 36,
                     )
@@ -300,6 +303,30 @@ struct ViewItemDetailsView: View { // swiftlint:disable:this type_body_length
     @ViewBuilder private var itemInformationSection: some View {
         // check for type
         switch store.state.type {
+        case .bankAccount:
+            ViewBankAccountItemView(
+                store: store.child(
+                    state: { _ in store.state.bankAccountItemState },
+                    mapAction: { $0 },
+                    mapEffect: nil,
+                ),
+            )
+        case .driversLicense:
+            ViewDriversLicenseItemView(
+                store: store.child(
+                    state: { _ in store.state.driversLicenseItemState },
+                    mapAction: { $0 },
+                    mapEffect: nil,
+                ),
+            )
+        case .passport:
+            ViewPassportItemView(
+                store: store.child(
+                    state: { _ in store.state.passportItemState },
+                    mapAction: { $0 },
+                    mapEffect: nil,
+                ),
+            )
         case .card:
             ViewCardItemView(
                 store: store.child(
@@ -318,6 +345,7 @@ struct ViewItemDetailsView: View { // swiftlint:disable:this type_body_length
             )
         case .login:
             ViewLoginItemView(
+                isPremiumTrialActive: store.state.isPremiumTrialActive,
                 store: store.child(
                     state: { _ in store.state.loginState },
                     mapAction: { $0 },
@@ -405,33 +433,16 @@ struct ViewItemDetailsView: View { // swiftlint:disable:this type_body_length
             SectionView(Localizations.autofillOptions, contentSpacing: 8) {
                 ContentBlock {
                     ForEach(store.state.loginState.uris, id: \.self) { uri in
-                        BitwardenTextValueField(
-                            title: Localizations.websiteURI,
-                            value: URL(string: uri.uri)?.host ?? uri.uri,
-                            valueAccessibilityIdentifier: "LoginUriEntry",
-                        ) {
-                            if let url = URL(string: uri.uri)?.sanitized, url.hasValidURLComponents {
-                                Button {
-                                    openURL(url)
-                                } label: {
-                                    SharedAsset.Icons.externalLink24.swiftUIImage
-                                        .imageStyle(.accessoryIcon24)
-                                }
-                                .accessibilityLabel(Localizations.launch)
-                            }
-
-                            Button {
-                                store.send(.copyPressed(value: uri.uri, field: .uri))
-                            } label: {
-                                SharedAsset.Icons.copy24.swiftUIImage
-                                    .imageStyle(.accessoryIcon24)
-                            }
-                            .accessibilityLabel(Localizations.copy)
-                            .accessibilityIdentifier("CopyValueButton")
+                        if let desktopAppPairing = store.state.loginState.desktopAppPairing(for: uri) {
+                            desktopAppRow(desktopAppPairing)
+                        } else {
+                            uriRow(uri)
                         }
-                        .accessibilityElement(children: .contain)
-                        .accessibilityIdentifier("UriRow")
                     }
+                }
+
+                if store.state.loginState.hasDisplayedDesktopAppURIs {
+                    DesktopAppAutofillFooter()
                 }
             }
         }
@@ -495,5 +506,55 @@ struct ViewItemDetailsView: View { // swiftlint:disable:this type_body_length
                 .foregroundStyle(SharedAsset.Colors.textPrimary.swiftUIColor)
         }
         .accessibilityElement(children: .combine)
+    }
+
+    /// A row to display a desktop app URI, which pairs the login with an app on the Bitwarden
+    /// desktop app. It has no launch or copy buttons.
+    ///
+    /// - Parameter pairing: The desktop app pairing to display.
+    ///
+    private func desktopAppRow(_ pairing: UriState.DesktopAppPairing) -> some View {
+        BitwardenTextValueField(
+            title: Localizations.desktopApp,
+            value: pairing.appName,
+            footer: pairing.message,
+            valueAccessibilityIdentifier: "LoginDesktopAppEntry",
+            textSelectionEnabled: false,
+        )
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("DesktopAppRow")
+    }
+
+    /// A row to display a website URI with launch and copy buttons.
+    ///
+    /// - Parameter uri: The URI to display.
+    ///
+    private func uriRow(_ uri: UriState) -> some View {
+        BitwardenTextValueField(
+            title: Localizations.websiteURI,
+            value: uri.displayValue,
+            valueAccessibilityIdentifier: "LoginUriEntry",
+        ) {
+            if let url = URL(string: uri.uri)?.launchURL, url.hasValidURLComponents {
+                Button {
+                    openURL(url)
+                } label: {
+                    SharedAsset.Icons.externalLink24.swiftUIImage
+                        .imageStyle(.accessoryIcon24)
+                }
+                .accessibilityLabel(Localizations.launch)
+            }
+
+            Button {
+                store.send(.copyPressed(value: uri.uri, field: .uri))
+            } label: {
+                SharedAsset.Icons.copy24.swiftUIImage
+                    .imageStyle(.accessoryIcon24)
+            }
+            .accessibilityLabel(Localizations.copy)
+            .accessibilityIdentifier("CopyValueButton")
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("UriRow")
     }
 } // swiftlint:disable:this file_length

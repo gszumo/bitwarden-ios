@@ -17,7 +17,7 @@ class AddEditItemProcessorFido2Tests: BitwardenTestCase {
     // MARK: Properties
 
     var authRepository: MockAuthRepository!
-    var appExtensionDelegate: MockAutofillAppExtensionDelegate!
+    var appExtensionDelegate: MockCredentialProviderExtensionDelegate!
     var cameraService: MockCameraService!
     var client: MockHTTPClient!
     var coordinator: MockCoordinator<VaultItemRoute, VaultItemEvent>!
@@ -26,6 +26,7 @@ class AddEditItemProcessorFido2Tests: BitwardenTestCase {
     var fido2UserInterfaceHelper: MockFido2UserInterfaceHelper!
     var pasteboardService: MockPasteboardService!
     var policyService: MockPolicyService!
+    var reviewPromptService: MockReviewPromptService!
     var stateService: MockStateService!
     var totpService: MockTOTPService!
     var subject: AddEditItemProcessor!
@@ -38,7 +39,7 @@ class AddEditItemProcessorFido2Tests: BitwardenTestCase {
         super.setUp()
 
         authRepository = MockAuthRepository()
-        appExtensionDelegate = MockAutofillAppExtensionDelegate()
+        appExtensionDelegate = MockCredentialProviderExtensionDelegate()
         cameraService = MockCameraService()
         client = MockHTTPClient()
         coordinator = MockCoordinator<VaultItemRoute, VaultItemEvent>()
@@ -47,8 +48,9 @@ class AddEditItemProcessorFido2Tests: BitwardenTestCase {
         fido2UserInterfaceHelper = MockFido2UserInterfaceHelper()
         pasteboardService = MockPasteboardService()
         policyService = MockPolicyService()
+        reviewPromptService = MockReviewPromptService()
         stateService = MockStateService()
-        totpService = MockTOTPService()
+        totpService = MockTOTPService.withDefaults()
         vaultItemActionHelper = MockVaultItemActionHelper()
         vaultRepository = MockVaultRepository()
 
@@ -64,6 +66,7 @@ class AddEditItemProcessorFido2Tests: BitwardenTestCase {
                 httpClient: client,
                 pasteboardService: pasteboardService,
                 policyService: policyService,
+                reviewPromptService: reviewPromptService,
                 stateService: stateService,
                 totpService: totpService,
                 vaultRepository: vaultRepository,
@@ -91,6 +94,7 @@ class AddEditItemProcessorFido2Tests: BitwardenTestCase {
         coordinator = nil
         errorReporter = nil
         pasteboardService = nil
+        reviewPromptService = nil
         stateService = nil
         subject = nil
         totpService = nil

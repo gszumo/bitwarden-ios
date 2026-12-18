@@ -8,8 +8,10 @@ extension APIService {
     convenience init(
         accountTokenProvider: AccountTokenProvider? = nil,
         activeAccountStateProvider: MockActiveAccountStateProvider = MockActiveAccountStateProvider(),
+        appIDService: AppIDService = AppIDService(appIDSettingsStore: MockAppIDSettingsStore()),
         client: HTTPClient,
-        environmentService: EnvironmentService = MockEnvironmentService(),
+        fillAssistClient: HTTPClient? = nil,
+        environmentService: EnvironmentService = MockEnvironmentService.withDefaults(),
         errorReporter: ErrorReporter = MockErrorReporter(),
         flightRecorder: FlightRecorder = MockFlightRecorder(),
         // swiftlint:disable:next line_length
@@ -24,7 +26,9 @@ extension APIService {
         self.init(
             accountTokenProvider: accountTokenProvider,
             activeAccountStateProvider: activeAccountStateProvider,
+            appIDService: appIDService,
             client: client,
+            fillAssistClient: fillAssistClient ?? client,
             environmentService: environmentService,
             errorReporter: errorReporter,
             flightRecorder: flightRecorder,
